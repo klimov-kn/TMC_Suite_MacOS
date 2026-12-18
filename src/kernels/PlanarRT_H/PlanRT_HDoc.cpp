@@ -696,7 +696,7 @@ void CPlanRT_HDoc::SetSoundFlag(int i)
 
 void CPlanRT_HDoc::PutTopology()
 {
-	cRectNode.PutTopol();
+	cRectNode.PutTopol( IsRun() );
 	return;
 }
 
