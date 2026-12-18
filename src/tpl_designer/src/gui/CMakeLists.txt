@@ -10,6 +10,7 @@ set(GUI_SOURCES
     calculatordialog.cpp
     issuedialog.cpp
     shapedialog.cpp
+    epstabledialog.cpp
     portdialog.cpp
     filemaker.cpp
     signalpreview.cpp
@@ -17,6 +18,7 @@ set(GUI_SOURCES
     settings.cpp
     settingsdialog.cpp
     samplespage.cpp
+    kitcard.cpp
     memorydonut.cpp
     sysmemory.cpp
     meshview.cpp
@@ -24,6 +26,10 @@ set(GUI_SOURCES
     wheelguard.cpp
     resources.qrc
 )
+
+# Комплекты заданий из роликов (data/kits, собирает tools/kits/build_kits.py) — внутри программы:
+# так они одинаково доступны на Windows, Linux и macOS. Данные уже сжаты, повторно не сжимаем.
+qt_add_big_resources(GUI_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../../data/kits/kits.qrc OPTIONS --no-compress)
 
 add_executable(TplDesigner ${GUI_SOURCES})
 # tmc_ui_base — общее с программами пакета: шрифты, окно «О программе», язык интерфейса.
