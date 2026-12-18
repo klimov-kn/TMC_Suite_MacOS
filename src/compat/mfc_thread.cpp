@@ -11,6 +11,7 @@
 /// @see https://www.tamic.ru/docs/code/compat.html#threads
 
 #include "mfc_thread.h"
+#include "tmc_mfc_doc.h"
 
 #include <QCoreApplication>
 #include <QDeadlineTimer>
@@ -84,6 +85,21 @@ MfcThread* threadFor(HANDLE h)
 {
     std::map<HANDLE, MfcThread*>::const_iterator it = threadTable().find(h);
     return it == threadTable().end() ? 0 : it->second;
+}
+
+/// @brief `CloseHandle` для описателя потока: объект потока живёт до конца программы (его копия есть
+/// у `CWinThread`), поэтому не удаляется; у закончившего работу потока ждёт полного завершения.
+/// @param[in] h  описатель
+/// @return true — описатель принадлежит потоку слоя; false — это другой описатель.
+bool closeThreadHandle(HANDLE h)
+{
+    MfcThread* t = threadFor(h);
+    if (!t)
+        return false;
+    // isRunning() становится false раньше, чем система закончит поток.
+    if (!t->isRunning())
+        t->wait();
+    return true;
 }
 
 // Приоритет Windows -> приоритет Qt. Соответствие то же, что было в
@@ -169,6 +185,7 @@ CWinThread* AfxBeginThread(AFX_THREADPROC proc, LPVOID param,
     winThread->m_impl = t;
     winThread->m_hThread = static_cast<HANDLE>(t);
     threadTable()[winThread->m_hThread] = t;
+    TmcCloseThreadHandle = &closeThreadHandle;
 
     winThread->SetThreadPriority(priority);
 

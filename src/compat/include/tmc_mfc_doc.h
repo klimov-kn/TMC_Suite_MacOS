@@ -516,10 +516,13 @@ HANDLE CreateFile(const char* fileName, DWORD access, DWORD shareMode,
 /// @param[out] write     время последней записи; может быть NULL
 /// @return TRUE — файл существовал при `CreateFile`.
 BOOL   GetFileTime(HANDLE h, FILETIME* creation, FILETIME* access, FILETIME* write);
-/// @brief Освобождает описатель `CreateFile`.
+/// @brief Освобождает описатель `CreateFile`; описатель потока слоя не освобождает (см. `TmcCloseThreadHandle`).
 /// @param[in] h  описатель
 /// @return TRUE.
 BOOL   CloseHandle(HANDLE h);
+/// Обработчик описателей потоков для `CloseHandle`; ставит `AfxBeginThread`, NULL — потоков не было.
+/// Возвращает true, если описатель принадлежит потоку слоя.
+extern bool (*TmcCloseThreadHandle)(HANDLE);
 
 
 // Запуск внешней программы (в TMC — текстового редактора для файла задания).

@@ -260,8 +260,15 @@ BOOL GetFileTime(HANDLE handle, FILETIME* creation, FILETIME* access, FILETIME* 
     return h->valid ? TRUE : FALSE;
 }
 
+bool (*TmcCloseThreadHandle)(HANDLE) = 0;
+
 BOOL CloseHandle(HANDLE handle)
 {
+    // Ядра передают сюда и описатель расчётного потока (StopAndWait). Это не FileTimeHandle:
+    // раньше память объекта потока освобождалась как чужой тип, и если поток ещё завершался,
+    // программа изредка падала при закрытии окна.
+    if (TmcCloseThreadHandle && TmcCloseThreadHandle(handle))
+        return TRUE;
     delete static_cast<FileTimeHandle*>(handle);
     return TRUE;
 }
