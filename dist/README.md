@@ -11,6 +11,6 @@ dist/
 ├── macos/
 │   ├── PlanarRT_H.app, PlanarRT_X.app, TMCGROUT.app, TMC_DN.app, TMCROS.app, FieldView.app, TplDesigner.app
 │   └── lib/    библиотеки пакета
-├── TMC_Suite-2.0.0-macos-universal.dmg      образ (собирает installer/package_macos.sh)
-└── TMC_Suite-2.0.0-macos-universal.zip      архив
+├── TMC_Suite-2.1.0-macos-universal.dmg      образ (собирает installer/package_macos.sh)
+└── TMC_Suite-2.1.0-macos-universal.zip      архив
 ```

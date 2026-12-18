@@ -12,7 +12,7 @@
 #      /Applications: пользователь перетаскивает программы в «Программы».
 #
 # Данные поставки не хранятся в репозитории. Папка TMC_DATA содержит:
-#   TMC_Suite_2.0_User_Manual.pdf, TMC_Suite_2.0_Руководство_пользователя.pdf,
+#   TMC_Suite_2.1_User_Manual.pdf, TMC_Suite_2.1_Руководство_пользователя.pdf,
 #   TPL-Designer-rukovodstvo.pdf, samples/, models/.
 #
 # Образ собирается на маке через hdiutil, на Linux через xorriso (HFS+ в пространстве
@@ -24,7 +24,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
-VERSION=2.0.0
+VERSION=2.1.0
 DIST="$ROOT/dist/macos"
 OUT="$ROOT/dist"
 NAME="TMC_Suite-$VERSION-macos-universal"
@@ -36,7 +36,7 @@ for app in "${APPS[@]}"; do
     [ -x "$DIST/$app.app/Contents/MacOS/$app" ] || { echo "НЕТ пакета: $app (сначала build/build_macos.sh)" >&2; exit 1; }
 done
 
-MANUALS=("$TMC_DATA"/TMC_Suite_2.0_*.pdf)
+MANUALS=("$TMC_DATA"/TMC_Suite_2.1_*.pdf)
 for app in "${APPS[@]}"; do
     res="$DIST/$app.app/Contents/Resources"
     cp "${MANUALS[@]}" "$res/"
@@ -56,7 +56,6 @@ for app in "${APPS[@]}"; do
 done
 cp "${MANUALS[@]}" "$STAGE/payload/"
 cp -r "$TMC_DATA/samples" "$STAGE/payload/Samples"
-cp -r "$TMC_DATA/models" "$STAGE/payload/Samples/models"
 cp -r "$TMC_DATA/models" "$STAGE/payload/Samples/models"
 cp LICENSE NOTICE "$STAGE/payload/"
 ln -s /Applications "$STAGE/payload/Applications"

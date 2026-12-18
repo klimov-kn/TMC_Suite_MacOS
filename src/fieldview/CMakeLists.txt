@@ -9,7 +9,7 @@
 #   fieldview       — программа (fieldview);
 
 cmake_minimum_required(VERSION 3.21)
-project(FieldViewRhi VERSION 5.0 LANGUAGES CXX)
+project(FieldViewRhi VERSION 2.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

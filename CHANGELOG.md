@@ -7,6 +7,61 @@
 
 ---
 
+## [2.1.0] — 2026-12-18
+
+Перенесены изменения версии для Windows 5.1 ([перечень дефектов
+190–205](https://github.com/klimov-kn/TMC_Suite/issues/24)); исправлены пути с обратной косой чертой и ошибка при
+закрытии ядер.
+
+### Добавлено
+- **TPL Designer:** раздел библиотеки «Комплекты из роликов» — 15 наборов заданий с паспортом, картинками и сценарием
+  `run_all.sh`, который считает весь набор.
+- **TPL Designer:** своя огибающая сигнала `Amp(t, f)`; таблица «ε по частотам» для многошаговых заданий.
+
+### Исправлено
+- **Ядра:** две стенки `MAGNETIC`, которые соприкасаются или перекрываются, считаются как одна стенка. Раньше фаза
+  отражения в общем углу была неверна, часть расчётов расходилась. **Задания с несколькими соприкасающимися стенками
+  нужно пересчитать** (дефект 191 версии для Windows).
+- **Ядра, TMCROS:** поправка многочастотной S-матрицы учитывает среду порта: диэлектрик, плазму, подмагниченную плазму,
+  параметр W, плоскую волну (дефект 190 версии для Windows).
+- **Ядра:** в пакетном режиме полоса хода идёт по всем шагам задания (дефект 192).
+- **Ядра:** кнопка «Вывод топологии» переключается и во время счёта (дефект 205).
+- **Ядра:** при закрытии окна память расчётного потока освобождалась неверно; изредка программа падала уже после
+  окончания расчёта, и пакетный запуск получал неверный код возврата.
+- **FieldView:** при `X_MIN` или `Y_MIN`, не равных нулю, контуры топологии совпадают с полем (дефект 194).
+- **TPL Designer:** дефекты 196–204 версии для Windows: тип волны у пассивного входа, ввод окна снятия S-матрицы, панель
+  прямоугольника в X-моде, колесо мыши над полями чисел, тонкие прямоугольники у края области, задания с разной ε по
+  шагам, предупреждение о тонкой магнитной стенке, выделение входа в списке.
+- **Пути с обратной косой чертой в задании.** `#include inc\def.h`, файл сигнала `[inc\s]`, таблица ε и имя результата
+  `FILE res\wg` работают так же, как в Windows; регистр букв в именах папок не важен. Раньше `#include` и сигнал не
+  открывались, а результат молча записывался в файл с косой чертой в имени.
+- Полный путь к файлу сигнала (`[/home/…]`) больше не дополняется папкой задания.
+- **TPL Designer:** задание с `#include` через обратную косую черту открывается.
+
+### Совместимость
+- 56 проверочных заданий на процессоре: коды возврата те же, что у Windows-версии 5.1, файлы совпадают побайтно или до
+  последних разрядов. Проверен расчётный код macOS, собранный на Linux; программы на настоящем маке не запускались.
+
+### English
+
+The version follows the Windows edition 5.1.
+
+**Added:** TPL Designer — the “Kits from videos” section with 15 sets of tasks, own signal envelope `Amp(t, f)`, an “ε
+by frequency” table.
+
+**Fixed:** touching and overlapping `MAGNETIC` walls are computed as one wall — **recompute the tasks with several
+touching walls** (defect 191 of the Windows edition); the multi-frequency S-matrix correction takes the port medium
+into account (190); the batch progress bar covers all steps (192); topology output can be switched during a
+calculation (205); FieldView contours match the field when `X_MIN` or `Y_MIN` is not zero (194); TPL Designer defects
+196–204; a rare crash when a kernel window was closed after a calculation; backslash paths in tasks work (`#include`,
+signal files, ε tables, result names), in any letter case of the folder names; a full path to a signal file is no
+longer prefixed with the task folder.
+
+**Compatibility:** the computational code of this edition, built on Linux, matches the Windows edition 5.1 on 56 test
+tasks. The programs have not been run on a real Mac yet.
+
+---
+
 ## [2.0.0] — 2026-10-31
 
 Версия приведена к Windows-версии 5.0 и версии для Linux 2.0.0: тот же расчётный код, те же окна, панели и значки.

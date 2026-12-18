@@ -21,7 +21,7 @@ if(NOT DEFINED CMAKE_OSX_ARCHITECTURES)
 endif()
 
 project(TMC_Suite_MacOS
-        VERSION 2.0.0
+        VERSION 2.1.0
         DESCRIPTION "TMC Suite для macOS (Qt 6)"
         LANGUAGES CXX)
 
