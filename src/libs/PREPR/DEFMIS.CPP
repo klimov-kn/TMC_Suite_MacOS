@@ -184,6 +184,7 @@ int def_include( BUFFER *buf )
 	  };
 
       pszName = str + i;
+      TmcFixSep( pszName );                      // #include inc\def.h of a task made in Windows
       nPath = strlen( GetCurrentPath() );
       nName = strlen( pszName );
 

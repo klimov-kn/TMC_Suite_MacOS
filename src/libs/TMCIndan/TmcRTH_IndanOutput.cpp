@@ -170,6 +170,7 @@ void CTmcRTH_IndanOutput::ReadFileName( CString &csCh )
 
 	strcpy( szBuf, csBuf );
 	expr_del_Blanks2( szBuf );
+	TmcFixSep( szBuf );	// the task may come from Windows: res\wg
 	csFileName.Format("%s", szBuf);
 	
 	if( strlen( csFileName ) == 0 )
@@ -453,6 +454,7 @@ void CTmcRTH_IndanOutput::ReadSmatrix( CString &csCh )
 	{
 		strcpy( szBuf, csBuf );
 		expr_del_Blanks2( szBuf );
+		TmcFixSep( szBuf );
 		csFileNameSMatrix.Format("%s", szBuf);
 		// Есть ли в имени S-файла точка (расширение)? Если нет — ниже добавится ".s".
 		// БЫЛО: цикл с csFileNameSMatrix[i] — опечатка индекса (i вместо j) → выход за

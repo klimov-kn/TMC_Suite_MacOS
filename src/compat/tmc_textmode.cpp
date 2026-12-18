@@ -37,9 +37,10 @@ namespace {
 
 // --- Поиск файла без учёта регистра -------------------------------------------
 ///
-/// Ищем только по последнему элементу пути и только когда точного имени нет.
-/// Если совпадений несколько, ничего не выбираем — пусть лучше будет честная
-/// ошибка, чем открытие не того файла.
+/// Имя из задания, написанного на Windows, приводится к виду этой системы: `\` — в `/`, а каждый
+/// элемент пути, которого нет в точном написании, ищется без учёта регистра (`INC\DEF.H` при папке
+/// `inc` и файле `def.h`). Если совпадений ноль или несколько, остаток пути не меняется — пусть лучше
+/// будет честная ошибка, чем открытие не того файла.
 std::string resolveIgnoringCase(const char* path)
 {
     if (!path || !*path)
@@ -50,46 +51,43 @@ std::string resolveIgnoringCase(const char* path)
         return path;                       // точное имя есть — ничего не ищем
 
     std::string full(path);
-
-    // В заданиях из Windows вложенные файлы записаны через обратную косую (sub\\horns.h). Менять
-    // содержимое задания нельзя, поэтому разделитель приводится здесь, при поиске.
-    if (full.find('\\') != std::string::npos) {
-        std::string converted = full;
-        for (std::string::size_type i = 0; i < converted.size(); ++i) {
-            if (converted[i] == '\\')
-                converted[i] = '/';
-        }
-        if (::stat(converted.c_str(), &st) == 0)
-            return converted;
-        full = converted;      // дальше ищем без учёта регистра уже по нему
+    for (std::string::size_type i = 0; i < full.size(); ++i) {
+        if (full[i] == '\\')
+            full[i] = '/';
     }
-
-    const std::string::size_type slash = full.find_last_of('/');
-    const std::string dir  = (slash == std::string::npos) ? std::string(".")
-                                                          : full.substr(0, slash);
-    const std::string name = (slash == std::string::npos) ? full
-                                                          : full.substr(slash + 1);
-    if (name.empty())
+    if (::stat(full.c_str(), &st) == 0)
         return full;
 
-    DIR* d = ::opendir(dir.c_str());
-    if (!d)
-        return full;
-
-    std::string found;
-    int matches = 0;
-    while (struct dirent* e = ::readdir(d)) {
-        if (::strcasecmp(e->d_name, name.c_str()) == 0) {
-            ++matches;
-            found = e->d_name;
+    // По элементам: done — уже найденная часть пути вместе с последней чертой.
+    std::string done;
+    std::string::size_type from = 0;
+    while (from < full.size()) {
+        const std::string::size_type slash = full.find('/', from);
+        const bool last = (slash == std::string::npos);
+        const std::string name = full.substr(from, last ? std::string::npos : slash - from);
+        std::string real = name;
+        if (!name.empty() && ::stat((done + name).c_str(), &st) != 0) {
+            DIR* d = ::opendir(done.empty() ? "." : done.c_str());
+            if (!d)
+                return full;
+            int matches = 0;
+            while (struct dirent* e = ::readdir(d)) {
+                if (::strcasecmp(e->d_name, name.c_str()) == 0) {
+                    ++matches;
+                    real = e->d_name;
+                }
+            }
+            ::closedir(d);
+            if (matches != 1)
+                return done + full.substr(from);   // ноль или несколько — не гадаем
         }
+        done += real;
+        if (last)
+            break;
+        done += '/';
+        from = slash + 1;
     }
-    ::closedir(d);
-
-    if (matches != 1)
-        return full;                       // ноль или несколько — не гадаем
-
-    return (slash == std::string::npos) ? found : dir + "/" + found;
+    return done;
 }
 
 // --- Поток с переводом окончаний строк ----------------------------------------

@@ -3182,6 +3182,8 @@ void CTmcRTH_BlockList::AddFileEpsExtention()
 	n = (int)(strlen(szBuf));
 
 	if( n == 0 ) return;
+	TmcFixSep( szBuf );
+	csEpsExpr = szBuf;
 
 	for( i = 0; i < n; i++)
 	{
