@@ -30,6 +30,7 @@ class MfcViewWidget;
 class CTMCGROUTDoc;
 class CTMCGROUTView;
 class CMainFrame;
+class GraphMarkers;
 
 /// Одно окно документа: документ, вид и виджет-хозяин живут вместе.
 /// Владеет главное окно (`MainWindow::m_documents`); удаляются в деструкторе главного окна.
@@ -41,6 +42,8 @@ struct TmcDocumentWindow
     CTMCGROUTView *view = nullptr;
     /// Виджет-хозяин вида; принадлежит подокну MDI (удаляет Qt).
     MfcViewWidget *widget = nullptr;
+    /// Маркеры графика; принадлежат виджету.
+    GraphMarkers *markers = nullptr;
     /// Подокно MDI документа; принадлежит области MDI.
     QMdiSubWindow *sub = nullptr;
 };
@@ -96,9 +99,33 @@ private slots:
     /// ID_WINDOW_ARRANGE: выстроить свёрнутые дочерние окна вдоль нижнего края.
     void arrangeIcons();
 
+    /// @brief Кнопка Phase difference of two curves в окне Viewport: окно разности фаз сигналов активного документа.
+    /// @see https://www.tamic.ru/docs/code/tmcros.html#phase-unwrap
+    void showPhaseDifference();
+    /// @brief Кнопка Signal spectrum в окне Viewport: окно спектров сигналов активного документа.
+    /// @see https://www.tamic.ru/docs/code/viewers-common.html#spectrum
+    void showSpectrum();
+    /// @brief Кнопка Spectrogram в окне Viewport: картина «время — частота» сигнала активного документа (ROADMAP 6.2).
+    /// @see https://www.tamic.ru/docs/code/viewers-common.html#spectrum
+    void showSpectrogram();
+    /// @brief Кнопка Field sensors в окне Viewport: датчики-точки и датчики-линии рядом с файлами документа.
+    void showSensors();
+    /// @brief Кнопка Pulse at the sensor в окне Viewport: импульс в датчике от времени и от частоты.
+    void showSensorPulse();
+    /// @brief Кнопка Sensor arc в окне Viewport: датчики на дуге.
+    void showSensorArc();
+    /// @brief Кнопка Resonances from ringing в окне Viewport: резонансные частоты и добротности по затуханию сигнала.
+    /// @see https://www.tamic.ru/docs/code/viewers-common.html#spectrum
+    void showReflections();
+    /// @brief Открывает резонансы по звону.
+    void showResonances();
+
 private:
-    /// @brief Строит меню File, Edit, View, Config, Window, Help по таблицам команд; добавляет список недавних файлов, выбор языка и флажок разворота фазы.
+    /// @brief Строит меню File, Edit, View, Config, Window, Help по таблицам команд; добавляет список недавних файлов и выбор языка.
     void createMenus();
+    /// @brief Наполняет блок графиков окна Viewport: спектр, разность фаз, картинка и данные, маркеры, флажки.
+    /// @see https://www.tamic.ru/docs/code/viewers-common.html#viewport
+    void createViewportPanel();
     /// @brief Строит панель инструментов по таблице `kToolBar` (порядок и подсказки из ресурсов Windows-версии).
     void createToolBar();
     /// @brief Создаёт строку состояния из двух ячеек (`Ready` и пустая правая).
@@ -153,6 +180,8 @@ private:
     QLabel              *m_statusExtra = nullptr;
     /// Рамка `CMainFrame` — главное окно для кода вьювера; владеет главное окно.
     CMainFrame          *m_frame = nullptr;   // строка состояния для кода из MFC-версии
+    /// Блок графиков в окне Viewport.
+    class ViewportPanel *m_viewport = nullptr;
     /// Меню Window.
     QMenu               *m_windowMenu = nullptr;
     QList<QAction*>      m_windowListActions;   // список окон в меню Window

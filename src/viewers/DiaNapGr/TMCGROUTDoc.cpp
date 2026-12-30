@@ -12,6 +12,7 @@
 
 #include "..//DiaNapr//c2DArray.h"
 #include "TMCGROUTDoc.h"
+#include <TmcText.h>
 
 
 /////////////////////////////////////////////////////////////////////////////
@@ -36,6 +37,8 @@ CTMCGROUTDoc::CTMCGROUTDoc()
 	grdoc.PointDrawFlag = FALSE;
 	grdoc.nXType  = TMC_GROTS_TYPE_nT;
 	grdoc.nYType  = TMC_GROTS_TYPE_FULL;
+	OwnWriteTime.dwLowDateTime = OwnWriteTime.dwHighDateTime = 0;
+	dCalcMin = dCalcMax = 0.;
 	grdoc.Xmin = 1.0;
 	grdoc.Xmax = 10.0;
 	grdoc.Ymin = 1.0;
@@ -215,6 +218,7 @@ void CTMCGROUTDoc::ReadDocFile(void)
 	{
 		ReadGraph( i );
 	};
+	AngleRange( &dCalcMin, &dCalcMax );
 
  IsDataModific();
  return;
@@ -335,9 +339,10 @@ void CTMCGROUTDoc::ReadGraph( int nGr )
 	 return ;
  };
 
+ CTmcTextReader cReader( fd );	// имена файлов: UTF-8 или прежняя CP1251
  for(i = 0; i <= nGr ; )
  {
-	 if(fgets(ch, TMC_GROUT_MAXSTRING_BUF, fd) == NULL)
+	 if(cReader.Gets(ch, TMC_GROUT_MAXSTRING_BUF) == NULL)
 	 {
 		 sprintf( ch, "when read line number %d in data file %s", i, GetPathName());
 		 put_error_messege(ch);
@@ -647,16 +652,18 @@ BOOL CTMCGROUTDoc::WriteDocFile()
  {
 	 strcpy( ch, grdoc.psGraph[i].szGrapPodp);
 	 ch[strlen("Error_")] = '\0';
-	 if( (grdoc.psGraph[i].szGrapPodp[0] == '\0')||( strcmp(ch, "Error_") == 0) )
+	 // Вместо текста ошибки в файл пишется имя; сам текст остаётся на графике: его открывают щелчком.
+	 const bool bError = strcmp(ch, "Error_") == 0;
+	 if( grdoc.psGraph[i].szGrapPodp[0] == '\0' )
 	 {
 		 strcpy( grdoc.psGraph[i].szGrapPodp, grdoc.psGraph[i].szGrapName);
 	 };
 
-	 del_bl3( grdoc.psGraph[i].szGrapPodp );
+	 if( !bError ) del_bl3( grdoc.psGraph[i].szGrapPodp );
 	 del_bl3( grdoc.psGraph[i].szGrapName );	 
 
 	 if(fprintf(fd,"%s %s %d %d %d %d %d\n",grdoc.psGraph[i].szGrapName,
-									  grdoc.psGraph[i].szGrapPodp,
+									  bError ? grdoc.psGraph[i].szGrapName : grdoc.psGraph[i].szGrapPodp,
 									  grdoc.psGraph[i].OutFlag,
 									  grdoc.psGraph[i].nInp1,
 									  grdoc.psGraph[i].nMod1,
@@ -671,6 +678,8 @@ BOOL CTMCGROUTDoc::WriteDocFile()
  }
 
  fclose(fd);
+ strcpy( ch, GetPathName());
+ OwnWriteTime = LastWriteTime( ch );
  return FALSE;
  }
 
@@ -832,7 +841,8 @@ void CTMCGROUTDoc::ReadGraphParameters( void )
 
  if( (fd = fopen(GetPathName(), "r")) == NULL ) return ;
 
- for( ; fgets( ch, TMC_GROUT_MAXSTRING_BUF, fd) != NULL ; )
+ CTmcTextReader cReader( fd );
+ for( ; cReader.Gets( ch, TMC_GROUT_MAXSTRING_BUF ) != NULL ; )
  {
 	 SetOneReadGraphParameters( ch );
  };
@@ -893,6 +903,28 @@ void CTMCGROUTDoc::SFileNameToDatFileName( char *ch)
 }
 										// control LastWriteTime for document and S-matrix file and set there 
 										// return TRUE if data was modific. FALSE or not
+void CTMCGROUTDoc::AngleRange( double *pdMin, double *pdMax )
+{
+	double d = ( grdoc.nXType == TMC_GROTS_TYPE_ps ) ? 3.141592653589/180. : 1.;
+
+	*pdMin = grdoc.Xmin*d;
+	*pdMax = grdoc.Xmax*d;
+}
+
+BOOL CTMCGROUTDoc::AcceptOwnWrite( void )
+{
+	char ch[TMC_GROUT_MAXSTRING_BUF];
+	double dMin, dMax;
+
+	strcpy( ch, GetPathName());
+	FILETIME Now = LastWriteTime( ch );
+	if( ( CompareFileTime( &Now, &OwnWriteTime ) != 0 )||( CompareFileTime( &Now, &(grdoc.LastWriteTime) ) == 0 ) ) return FALSE;
+
+	grdoc.LastWriteTime = Now;
+	AngleRange( &dMin, &dMax );
+	return ( dMin != dCalcMin )||( dMax != dCalcMax );
+}
+
 BOOL CTMCGROUTDoc::IsDataModific( void )
 {
 	char ch[TMC_GROUT_MAXSTRING_BUF];
@@ -1730,7 +1762,7 @@ void CTMCGROUTDoc::SetDefaultLineColorWidthType()
 					sGrDoc[i].piPoint[9].nX = -TMC_GROUT_POINT_TYPE_X/2;
 					sGrDoc[i].piPoint[9].nY =  0;
 			break;
-		case  5:	sGrDoc[i].LineColor = RGB( 0, 0, 128);
+		case  5:	sGrDoc[i].LineColor = RGB( 79, 125, 255);
 					sGrDoc[i].piPoint[0].nX = -TMC_GROUT_POINT_TYPE_X/2;
 					sGrDoc[i].piPoint[0].nY =  0;
 					sGrDoc[i].piPoint[1].nX =  TMC_GROUT_POINT_TYPE_X/2;
@@ -1752,7 +1784,7 @@ void CTMCGROUTDoc::SetDefaultLineColorWidthType()
 					sGrDoc[i].piPoint[9].nX =  0;
 					sGrDoc[i].piPoint[9].nY =  TMC_GROUT_POINT_TYPE_Y/2;
 			break;
-		case  6:	sGrDoc[i].LineColor = RGB( 0, 128, 0);
+		case  6:	sGrDoc[i].LineColor = RGB( 255, 122, 69);
 					sGrDoc[i].piPoint[0].nX =  0;
 					sGrDoc[i].piPoint[0].nY = -TMC_GROUT_POINT_TYPE_Y/2;
 					sGrDoc[i].piPoint[1].nX = -TMC_GROUT_POINT_TYPE_X/2;
@@ -1774,7 +1806,7 @@ void CTMCGROUTDoc::SetDefaultLineColorWidthType()
 					sGrDoc[i].piPoint[9].nX =  0;
 					sGrDoc[i].piPoint[9].nY = -TMC_GROUT_POINT_TYPE_Y/2;
 			break;
-		case  7:	sGrDoc[i].LineColor = RGB( 0, 128, 128);
+		case  7:	sGrDoc[i].LineColor = RGB( 232, 95, 184);
 					sGrDoc[i].piPoint[0].nX =  0;
 					sGrDoc[i].piPoint[0].nY = -TMC_GROUT_POINT_TYPE_Y/2;
 					sGrDoc[i].piPoint[1].nX =  TMC_GROUT_POINT_TYPE_X/2;
@@ -1796,7 +1828,7 @@ void CTMCGROUTDoc::SetDefaultLineColorWidthType()
 					sGrDoc[i].piPoint[9].nX =  0;
 					sGrDoc[i].piPoint[9].nY = -TMC_GROUT_POINT_TYPE_Y/2;
 			break;
-		case  8:	sGrDoc[i].LineColor = RGB( 128, 20, 0);
+		case  8:	sGrDoc[i].LineColor = RGB( 168, 224, 58);
 					sGrDoc[i].piPoint[0].nX =  0;
 					sGrDoc[i].piPoint[0].nY =  TMC_GROUT_POINT_TYPE_Y/2;
 					sGrDoc[i].piPoint[1].nX = -TMC_GROUT_POINT_TYPE_X/2;
@@ -1818,7 +1850,7 @@ void CTMCGROUTDoc::SetDefaultLineColorWidthType()
 					sGrDoc[i].piPoint[9].nX =  0;
 					sGrDoc[i].piPoint[9].nY =  TMC_GROUT_POINT_TYPE_Y/2;
 			break;
-		case  9:	sGrDoc[i].LineColor = RGB( 128, 0, 128);
+		case  9:	sGrDoc[i].LineColor = RGB( 199, 212, 230);
 					sGrDoc[i].piPoint[0].nX =  0;
 					sGrDoc[i].piPoint[0].nY =  TMC_GROUT_POINT_TYPE_Y/2;
 					sGrDoc[i].piPoint[1].nX =  TMC_GROUT_POINT_TYPE_X/2;
@@ -1840,7 +1872,7 @@ void CTMCGROUTDoc::SetDefaultLineColorWidthType()
 					sGrDoc[i].piPoint[9].nX =  0;
 					sGrDoc[i].piPoint[9].nY =  TMC_GROUT_POINT_TYPE_Y/2;
 			break;
-		case 10:	sGrDoc[i].LineColor = RGB( 128, 128, 0);
+		case 10:	sGrDoc[i].LineColor = RGB( 224, 49, 80);
 					sGrDoc[i].piPoint[0].nX = -TMC_GROUT_POINT_TYPE_X/2;
 					sGrDoc[i].piPoint[0].nY = -TMC_GROUT_POINT_TYPE_Y/2;
 					sGrDoc[i].piPoint[1].nX = -TMC_GROUT_POINT_TYPE_X/2;
@@ -1862,7 +1894,7 @@ void CTMCGROUTDoc::SetDefaultLineColorWidthType()
 					sGrDoc[i].piPoint[9].nX = -TMC_GROUT_POINT_TYPE_X/2;
 					sGrDoc[i].piPoint[9].nY = -TMC_GROUT_POINT_TYPE_Y/2;
 			break;
-		case 11:	sGrDoc[i].LineColor = RGB( 128, 128, 128);
+		case 11:	sGrDoc[i].LineColor = RGB( 26, 154, 131);
 					sGrDoc[i].piPoint[0].nX =  TMC_GROUT_POINT_TYPE_X/2;
 					sGrDoc[i].piPoint[0].nY = -TMC_GROUT_POINT_TYPE_Y/2;
 					sGrDoc[i].piPoint[1].nX =  TMC_GROUT_POINT_TYPE_X/2;
@@ -1884,7 +1916,7 @@ void CTMCGROUTDoc::SetDefaultLineColorWidthType()
 					sGrDoc[i].piPoint[9].nX =  TMC_GROUT_POINT_TYPE_X/2;
 					sGrDoc[i].piPoint[9].nY = -TMC_GROUT_POINT_TYPE_Y/2;
 			break;
-		case 12:	sGrDoc[i].LineColor = RGB( 0, 0, 192);
+		case 12:	sGrDoc[i].LineColor = RGB( 201, 160, 62);
 					sGrDoc[i].piPoint[0].nX = -TMC_GROUT_POINT_TYPE_X/4;
 					sGrDoc[i].piPoint[0].nY = -TMC_GROUT_POINT_TYPE_Y/4;
 					sGrDoc[i].piPoint[1].nX = -TMC_GROUT_POINT_TYPE_X/4;
@@ -1906,7 +1938,7 @@ void CTMCGROUTDoc::SetDefaultLineColorWidthType()
 					sGrDoc[i].piPoint[9].nX = -TMC_GROUT_POINT_TYPE_X/4;
 					sGrDoc[i].piPoint[9].nY = -TMC_GROUT_POINT_TYPE_Y/4;
 			break;
-		case 13:	sGrDoc[i].LineColor = RGB( 0, 192, 0);
+		case 13:	sGrDoc[i].LineColor = RGB( 122, 85, 214);
 					sGrDoc[i].piPoint[0].nX = -TMC_GROUT_POINT_TYPE_X/4;
 					sGrDoc[i].piPoint[0].nY =  0;
 					sGrDoc[i].piPoint[1].nX =  0;
@@ -1928,7 +1960,7 @@ void CTMCGROUTDoc::SetDefaultLineColorWidthType()
 					sGrDoc[i].piPoint[9].nX = -TMC_GROUT_POINT_TYPE_X/4;
 					sGrDoc[i].piPoint[9].nY =  0;
 			break;
-		case 14:	sGrDoc[i].LineColor = RGB( 0, 192, 192);
+		case 14:	sGrDoc[i].LineColor = RGB( 120, 144, 180);
 					sGrDoc[i].piPoint[0].nX = -TMC_GROUT_POINT_TYPE_X/4;
 					sGrDoc[i].piPoint[0].nY = -TMC_GROUT_POINT_TYPE_Y/4;
 					sGrDoc[i].piPoint[1].nX =  0;
@@ -1950,7 +1982,7 @@ void CTMCGROUTDoc::SetDefaultLineColorWidthType()
 					sGrDoc[i].piPoint[9].nX = -TMC_GROUT_POINT_TYPE_X/4;
 					sGrDoc[i].piPoint[9].nY = -TMC_GROUT_POINT_TYPE_Y/4;
 			break;
-		case 15:	sGrDoc[i].LineColor = RGB( 192, 192, 0);
+		case 15:	sGrDoc[i].LineColor = RGB( 160, 110, 80);
 					sGrDoc[i].piPoint[0].nX =  0;
 					sGrDoc[i].piPoint[0].nY =  TMC_GROUT_POINT_TYPE_Y/4;
 					sGrDoc[i].piPoint[1].nX =  TMC_GROUT_POINT_TYPE_X/4;
@@ -1990,6 +2022,7 @@ void CTMCGROUTDoc::ReadDocFile_1()
 	{
 		ReadGraphCangeAngle( i );
 	};
+	AngleRange( &dCalcMin, &dCalcMax );
 }
 
 void CTMCGROUTDoc::ReadGraphCangeAngle(int nGr)

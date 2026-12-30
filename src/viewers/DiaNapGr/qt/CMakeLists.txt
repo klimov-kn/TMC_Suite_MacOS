@@ -49,7 +49,7 @@ if(TMC_BUILD_GUI)
       ${WIN_APP}/TmcGroutColorGraphDialog.cpp
       ${WIN_APP}/TmcGrParColTypWid.cpp)
   target_include_directories(tmc_dn_view PUBLIC ${WIN_APP} ${WIN_CALC})
-  target_link_libraries(tmc_dn_view PUBLIC tmc_dn_core tmc_gui_common)
+  target_link_libraries(tmc_dn_view PUBLIC tmc_dn_core tmc_gui_common tmc_viewer_ui)
   target_compile_options(tmc_dn_view PRIVATE ${TMC_PRELUDE_FLAGS})
 
   # Разметка диалогов. Файлы .ui и dialog_registry.cpp порождены из ресурсов
@@ -62,11 +62,18 @@ if(TMC_BUILD_GUI)
   add_library(tmc_dn_gui STATIC
       mainwindow.cpp
       dnviewwidget.cpp          # виджет-хозяин, безопасный для потока расчёта
+      freqmapwindow.cpp         # карта «частота – угол»
+      phasewindows.cpp          # фазовая диаграмма, фазы излучателей
+      freqset.cpp               # файлы .DAT многочастотного расчёта
+      echoseries.cpp            # файлы .t расчёта ЭПР
+      echoshape.cpp             # геометрия цели из заданий .tpl
+      echowindow.cpp            # окно «ЭПР объекта»
+      farwindow.cpp             # окно «Дальний датчик»
       dialogs/dialog_registry.cpp
       ${TMC_DN_DIALOG_UI}
       resources/tmc_dn.qrc)
   target_include_directories(tmc_dn_gui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-  target_link_libraries(tmc_dn_gui PUBLIC tmc_dn_view tmc_dn_core tmc_gui_common Qt6::Widgets)
+  target_link_libraries(tmc_dn_gui PUBLIC tmc_dn_view tmc_dn_core tmc_gui_common tpl_model Qt6::Widgets)
   target_compile_options(tmc_dn_gui PRIVATE ${TMC_PRELUDE_FLAGS})
 
   # Сама программа.

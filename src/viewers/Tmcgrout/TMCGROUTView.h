@@ -9,6 +9,8 @@
 /// @see https://www.tamic.ru/docs/code/tmcgrout.html#drawing
 #include <Tmcgrviw.h>
 #include <COMPLEX1.H>
+#include "graphfit.h"
+#include "markertools.h"
 
 
 /// @brief Выводит текст в левую ячейку строки состояния главного окна (координаты под мышью).
@@ -49,9 +51,26 @@ protected: // create from serialization only
 
 // Attributes
 public:
+	/// Маркеры на кривых; ставит и убирает их `GraphMarkers`.
+	tmcmark::Set markers;
+	/// @brief Возвращает размер рисунка вместе с подписями кривых.
+	/// @return Размер, пиксели экрана.
+	CSize FitSize( void );
+	/// @brief Возвращает подпись оси Y с учётом вида фазы.
+	/// @return Постоянная строка: та же подпись стоит на графике.
+	const char *AxisYName( void );
 	/// @brief Возвращает документ вида.
 	/// @return Документ; принадлежит главному окну.
 	CTMCGROUTDoc* GetDocument();
+
+	/// @brief Перестраивает график после смены вида фазы (`g_nTmcPhaseView`).
+	///
+	/// Включает автодиапазон Y (у видов разные величины и единицы) и записывает документ, как
+	/// другие команды масштаба. Если ось Y показывает не фазу, окно меняется только при
+	/// `bShowPhase` — ось переключается на фазу в градусах.
+	/// @param[in] bShowPhase TRUE — показать фазу, даже если выбрана другая величина
+	/// @see https://www.tamic.ru/docs/code/tmcgrout.html#phase-view
+	void TmcPhaseViewChanged( BOOL bShowPhase );
 
 // Operations
 public:
@@ -263,6 +282,15 @@ private:
 	BOOL FlagDrawMouseCoordMove;
 	/// TRUE — при первом рисовании подогнать область графика под окно (нет сохранённого размера).
 	BOOL FlagResizeInit;
+	/// Маркеры читают построенный график и выводят отсчёты тем же шрифтом.
+	friend struct TmcMarkerAccess;
+	/// Размеры подписей и подгон области графика под окно.
+	TmcGraphFit graphFit;
+	/// Ширина последнего текста, выведенного `VTextOut`, 0.01 мм.
+	int nTextWidth;
+	/// @brief Подгоняет область графика под окно (при печати — под лист), если подгон включён.
+	/// @param[in] pDC контекст рисования, настроенный `OnPrepareDC`
+	void FitToWindow( CDC *pDC );
 	/// TRUE — последний щелчок был в области графика (координаты показаны).
 	BOOL FlagDrawMouseCoord;
 	/// @brief Проводит отрезок графика `i` из текущей точки в (nX, nY) его цветом, типом и толщиной.

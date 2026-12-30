@@ -3,6 +3,7 @@
 ///
 /// Часть модуля «Вьювер TMCROS». Описание методов — в `mainwindow.h`.
 /// @see https://www.tamic.ru/docs/code/tmcros.html#commands
+#include "fullscreen.h"
 #include "aboutbox.h"
 #include "mainwindow.h"
 
@@ -18,9 +19,12 @@
 #include <QStatusBar>
 #include <QToolBar>
 
+#include "filedrop.h"
 #include "mfcviewwidget.h"
+#include "welcomepanel.h"
 #include "printsupport.h"
 #include "recentfiles.h"
+#include <QDateTime>
 #include <QDir>
 #include "commandupdate.h"
 #include "menuroles.h"
@@ -28,17 +32,32 @@
 #include "i18n/tmci18n.h"
 #include "mousewatchdog.h"
 #include "windowplacement.h"
+#include "curvewindow.h"
+#include "autofit.h"
+#include "liverefresh.h"
+#include "missingnote.h"
+#include "viewpicture.h"
+#include "viewportpanel.h"
+#include "spectrogramwindow.h"
+#include "arcwindow.h"
+#include "pulsewindow.h"
+#include "sensorwindow.h"
+#include "spectrumwindow.h"
+#include "tdrwindow.h"
 
 // Классы, перенесённые из Windows-версии: документ, вид и рамка окна.
 #include "TMCGROUTDoc.h"
 #include "TMCGROUTView.h"
 #include "MainFrm.h"
+#include "TmcSignalPhase.h"
+#include "docstamp.h"
+#include "markerlink.h"
 #include "resource.h"
 
 // Д-8: способ разворота фазы в графиках-выражениях (tmcgrexpression.cpp Windows-версии):
 // 0 — фаза монотонно убывает (по умолчанию, как было), 1 — стандартный разворот с порогом π.
 /// Способ разворота фазы кривых-выражений (определён в `tmcgrexpression.cpp`); меняет флажок меню Config.
-/// У TMCROS на графики не влияет (вид не вызывает функции фазы выражений).
+/// Он же включает непрерывную фазу сигнала на графике «Phase» (`TmcSignalPhase.h`).
 extern int g_nTmcPhaseUnwrap;
 
 // Разметка диалогов из dialogs/dialog_registry.cpp (порождён rc2ui):
@@ -274,6 +293,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_mdi, &QMdiArea::subWindowActivated, this, &MainWindow::onSubWindowActivated);
 
     createMenus();
+    createViewportPanel();
 
     // Перед показом каждого меню обновляем состояние его пунктов — тот же
     // порядок, что был в MFC: каркас опрашивал обработчики обновления,
@@ -307,6 +327,16 @@ MainWindow::MainWindow(QWidget *parent)
     // программа может перестать отвечать после перетаскивания.
     tmcui::installMouseGrabWatchdog(this);
     updateMenuForDocument();
+
+    m_recent->showIn(new WelcomePanel(m_mdi, [this]() { onOpenDocument(); }));
+    filedrop::Options drop;
+    drop.suffixes = {QStringLiteral("toc"), QStringLiteral("$oc"), QStringLiteral("t"), QStringLiteral("tos"), QStringLiteral("$os")};
+    drop.many = true;
+    drop.open = [this](const QStringList &files) {
+        for (const QString &file : files)
+            openDocument(file);
+    };
+    filedrop::install(this, drop);
 }
 
 MainWindow::~MainWindow()
@@ -409,6 +439,7 @@ void MainWindow::createMenus()
     statusAction->setStatusTip(QStringLiteral("Show or hide the status bar"));
     statusAction->setToolTip(QStringLiteral("Toggle StatusBar"));
     connect(statusAction, &QAction::toggled, this, [this](bool on) { statusBar()->setVisible(on); });
+    addDocumentFullScreen(this, m_mdi, view);
     view->addAction(statusAction);
 
     QAction *toolbarAction = new QAction(QStringLiteral("&Toolbar"), this);
@@ -424,26 +455,13 @@ void MainWindow::createMenus()
 
     QMenu *config = menuBar()->addMenu(QStringLiteral("&Config"));
     tmci18n::addLanguageMenu(config);   // язык интерфейса (новое)
+    tmcskin::addThemeMenu(config);
     config->addSeparator();
     config->addAction(makeAction(ID_CONFIG_EDITOR, QStringLiteral("&Editor")));
     QMenu *color = config->addMenu(QStringLiteral("&Color"));
     for (const MenuItem &it : kColorMenu)
         color->addAction(makeAction(it.id, QString::fromLatin1(it.text)));
     config->addAction(makeAction(ID_CONFIG_FONT, QStringLiteral("&Font")));
-    // Д-8: флажок разворота фазы; выбор хранится в настройках программы.
-    config->addSeparator();
-    QAction *phaseAction = new QAction(QStringLiteral("Phase unwrapping: standard (threshold pi)"), this);
-    phaseAction->setObjectName(QStringLiteral("actionPhaseUnwrap"));
-    phaseAction->setCheckable(true);
-    g_nTmcPhaseUnwrap = (AfxGetApp()->GetProfileInt("Settings", "PhaseUnwrap", 0) == 1) ? 1 : 0;
-    phaseAction->setChecked(g_nTmcPhaseUnwrap == 1);
-    connect(phaseAction, &QAction::toggled, this, [this](bool on) {
-        g_nTmcPhaseUnwrap = on ? 1 : 0;
-        AfxGetApp()->WriteProfileInt("Settings", "PhaseUnwrap", g_nTmcPhaseUnwrap);
-        if (activeDocument())
-            dispatch(ID_VIEW_GRAPHICS);   // перерисовать графики активного окна
-    });
-    config->addAction(phaseAction);
 
     // Меню Window — четыре пункта ресурса (IDR_TMCGROTYPE), к которым каркас
     // MFC сам дописывал список открытых окон; его собирает rebuildWindowMenu.
@@ -575,6 +593,341 @@ void MainWindow::applyCommandPrompts()
     }
 }
 
+void MainWindow::createViewportPanel()
+{
+    m_viewport = new ViewportPanel(this);
+    connect(m_viewport, &ViewportPanel::reported, this, [this](const QString &text) { onStatusText(0, text); });
+    m_viewport->setGraphKinds({{"Сигнал от времени", "Signal against time", "IDC_GRPAR_YSKSV1"},
+                               {"Амплитуда от времени", "Amplitude against time", "IDC_GREDIT_SFILENAME2"},
+                               {"Фаза от времени, градусы", "Phase against time, degrees", "IDC_GREDIT_SFILENAME3"},
+                               {"Фаза от времени, радианы", "Phase against time, radians", "IDC_GREDIT_SFILENAME5"},
+                               {"КСВ от времени", "VSWR against time", "IDC_GREDIT_SFILENAME4"},
+                               {"Ослабление L = −20·lg A от времени, дБ", "Attenuation L = -20 lg A against time, dB", "IDC_GREDIT_SFILENAME6"}});
+    m_viewport->addChart(QStringLiteral("Signal spectrum (FFT)..."), "actionSpectrum", [this]() { showSpectrum(); });
+    m_viewport->addChart(QStringLiteral("Spectrogram (time - frequency)..."), "actionSpectrogram", [this]() { showSpectrogram(); });
+    m_viewport->addChart(QStringLiteral("Resonances from ringing..."), "actionResonances", [this]() { showResonances(); });
+    m_viewport->addChart(QStringLiteral("Reflections along the length, time gate..."), "actionReflections", [this]() { showReflections(); });
+    m_viewport->addChart(QStringLiteral("Phase difference of two curves..."), "actionPhaseDifference", [this]() { showPhaseDifference(); });
+    m_viewport->addChart(QStringLiteral("Field sensors (E, H, S)..."), "actionSensors", [this]() { showSensors(); });
+    m_viewport->addChart(QStringLiteral("Pulse at the sensor (time and spectrum)..."), "actionSensorPulse", [this]() { showSensorPulse(); });
+    m_viewport->addChart(QStringLiteral("Sensor arc (angle - time)..."), "actionSensorArc", [this]() { showSensorArc(); });
+    m_viewport->addGraphTools({
+        [this]() {
+            TmcDocumentWindow *d = activeDocument();
+            if (!d)
+                return QImage();
+            const CSize size = d->view->FitSize();
+            return d->widget->picture(QSize(size.cx, size.cy));
+        },
+        [this]() {
+            TmcDocumentWindow *d = activeDocument();
+            if (!d)
+                return VectorPicture();
+            const CSize size = d->view->FitSize();
+            return viewPicture(d->view, d->widget->viewport(), QSize(size.cx, size.cy));
+        },
+        [this]() {
+            TmcDocumentWindow *d = activeDocument();
+            return d ? d->markers->graph() : MarkerGraph();
+        },
+        [this]() {
+            TmcDocumentWindow *d = activeDocument();
+            return d ? QString::fromLocal8Bit(d->doc->GetPathName()) : QString();
+        }});
+    m_viewport->addTools(GraphMarkers::createActions(this, [this]() {
+        TmcDocumentWindow *d = activeDocument();
+        return d ? d->markers : nullptr;
+    }));
+    // Д-8: флажок разворота фазы; выбор хранится в настройках программы.
+    QAction *unwrap = new QAction(QStringLiteral("Phase unwrapping: standard (threshold pi)"), this);
+    unwrap->setObjectName(QStringLiteral("actionPhaseUnwrap"));
+    unwrap->setCheckable(true);
+    g_nTmcPhaseUnwrap = (AfxGetApp()->GetProfileInt("Settings", "PhaseUnwrap", 0) == 1) ? 1 : 0;
+    unwrap->setChecked(g_nTmcPhaseUnwrap == 1);
+    connect(unwrap, &QAction::toggled, this, [this](bool on) {
+        g_nTmcPhaseUnwrap = on ? 1 : 0;
+        AfxGetApp()->WriteProfileInt("Settings", "PhaseUnwrap", g_nTmcPhaseUnwrap);
+        if (activeDocument())
+            dispatch(ID_VIEW_GRAPHICS);   // перерисовать графики активного окна
+    });
+    m_viewport->addFlag(unwrap);
+    tmcInstallLabels(this, [this]() {
+        for (TmcDocumentWindow *d : m_documents)
+            d->widget->viewport()->update();
+        if (TmcDocumentWindow *d = activeDocument())
+            TmcMarkerAccess::RefreshStatus(d->view);
+    });
+    MfcViewWidget::statusDecoder = tmcDrawnText;
+    m_viewport->addChoice(QStringLiteral("File name in the curve label"),
+                          createFileLabelChoice(this, AfxGetApp()->GetProfileInt("Settings", "FileInLabel", tmclabel::SEVERAL), [this](int mode) {
+                              AfxGetApp()->WriteProfileInt("Settings", "FileInLabel", mode);
+                              for (TmcDocumentWindow *d : m_documents)
+                                  d->widget->viewport()->update();
+                          }), {}, nullptr);
+    m_viewport->addChoice(QStringLiteral("task data"),
+                          createTaskLabelChoice(this, AfxGetApp()->GetProfileInt("Settings", "TaskInLabel", tmclabel::SEVERAL), [this](int mode) {
+                              AfxGetApp()->WriteProfileInt("Settings", "TaskInLabel", mode);
+                              for (TmcDocumentWindow *d : m_documents)
+                                  d->widget->viewport()->update();
+                          }), {}, nullptr, true);
+    m_viewport->addFlag(AutoFitScroll::createAction(this, AfxGetApp()->GetProfileInt("Settings", "AutoFit", 1) == 1, [this](bool on) {
+        AfxGetApp()->WriteProfileInt("Settings", "AutoFit", on ? 1 : 0);
+        for (TmcDocumentWindow *d : m_documents)
+            d->widget->viewport()->update();
+    }));
+    // Пока ядро считает, файлы проверяются раз в секунду — тем же кодом вида, что и раз в 10 с.
+    LiveRefresh *live = new LiveRefresh(AfxGetApp()->GetProfileInt("Settings", "LiveRefresh", 1) == 1,
+        [this]() {
+            for (TmcDocumentWindow *d : m_documents)
+                if (d->sub->isVisible())
+                    static_cast<CScrollView *>(d->view)->OnTimer(1);
+        },
+        [](bool on) { AfxGetApp()->WriteProfileInt("Settings", "LiveRefresh", on ? 1 : 0); }, this);
+    m_viewport->addFlag(live->action());
+}
+
+/// @brief Собирает фазы показываемых кривых документа: абсцисса — время, нс; фаза — градусы.
+/// @param[in] doc  графики документа
+/// @return Кривые с данными в порядке документа; имя — подпись или номер кривой.
+static std::vector<PhaseCurve> phaseCurves(const TMC_GR_DOC &doc)
+{
+    std::vector<PhaseCurve> curves;
+    for (int i = 0; i < doc.nGraph; ++i) {
+        const TMC_GR_DOC1 &g = doc.psGraph[i];
+        if (!g.OutFlag || g.nPoint <= 0 || !g.pFreq || !g.pSmatr)
+            continue;
+        PhaseCurve c;
+        c.name = tmcCurveName(doc, i);
+        for (int j = 0; j < g.nPoint; ++j)
+            c.x.push_back(g.pFreq[j] * 1e9);
+        c.phase = TmcSignalPhaseCurve(g);
+        c.freq = g.dFreq;
+        curves.push_back(c);
+    }
+    return curves;
+}
+
+void MainWindow::showPhaseDifference()
+{
+    TmcDocumentWindow *d = activeDocument();
+    if (!d)
+        return;
+    const auto source = [d]() { return phaseCurves(d->doc->grdoc); };
+    const auto stamp = [d]() { return tmcDocStamp(d->doc->grdoc); };
+    (new PhaseDifferenceWindow(source, stamp, []() { return tmci18n::tr("Время, нс", "Time, ns"); },
+         []() { return tmci18n::tr("Фаза A минус фаза B, знак — как на графике фазы TMCROS. Плюс: сигнал A запаздывает.",
+                     "Phase of A minus phase of B, signed as on the TMCROS phase graph. Positive: signal A lags."); },
+         this))->show();
+}
+
+/// @brief Собирает сигналы документа для окна спектра.
+/// @param[in] doc  графики документа
+/// @return Показываемые кривые с данными; имя — подпись или номер кривой.
+static std::vector<SignalCurve> signalCurves(const TMC_GR_DOC &doc)
+{
+    std::vector<SignalCurve> curves;
+    for (int i = 0; i < doc.nGraph; ++i) {
+        const TMC_GR_DOC1 &g = doc.psGraph[i];
+        if (!g.OutFlag || g.nPoint <= 0 || !g.pFreq || !g.pSmatr)
+            continue;
+        SignalCurve c;
+        c.id = i;
+        c.name = tmcCurveName(doc, i);
+        c.color = TmcPenColor(COLORREF(g.LineColor));
+        c.t.assign(g.pFreq, g.pFreq + g.nPoint);
+        for (int j = 0; j < g.nPoint; ++j)
+            c.u.push_back(double(g.pSmatr[j].x));
+        curves.push_back(c);
+    }
+    return curves;
+}
+
+void MainWindow::showSpectrum()
+{
+    TmcDocumentWindow *d = activeDocument();
+    if (!d)
+        return;
+    CWinApp *app = AfxGetApp();
+    SpectrumSettings settings;
+    settings.view = app->GetProfileInt("Settings", "SpectrumView", settings.view);
+    settings.taper = app->GetProfileInt("Settings", "SpectrumTaper", settings.taper);
+    settings.level = atof(app->GetProfileString("Settings", "SpectrumLevel", "-3"));
+    settings.threshold = atof(app->GetProfileString("Settings", "SpectrumThreshold", "-40"));
+    const auto save = [app](const SpectrumSettings &s) {
+        app->WriteProfileInt("Settings", "SpectrumView", s.view);
+        app->WriteProfileInt("Settings", "SpectrumTaper", s.taper);
+        app->WriteProfileString("Settings", "SpectrumLevel", QByteArray::number(s.level).constData());
+        app->WriteProfileString("Settings", "SpectrumThreshold", QByteArray::number(s.threshold).constData());
+    };
+    const auto interval = [d]() {
+        const QList<MarkerReading> m = d->markers->readings(d->markers->graph());
+        if (m.size() < 2 || !m[0].valid || !m[1].valid)
+            return std::pair(0.0, 0.0);
+        return std::pair(std::min(m[0].param, m[1].param), std::max(m[0].param, m[1].param));
+    };
+    (new SpectrumWindow([d]() { return signalCurves(d->doc->grdoc); }, [d]() { return tmcDocStamp(d->doc->grdoc); },
+                        interval, settings, save, this))->show();
+}
+
+/// @brief Участок между маркерами 1 и 2 активного графика документа, с.
+/// @param[in] d  окно документа
+/// @return Начало и конец; (0, 0) — маркеров нет.
+static std::pair<double, double> markerInterval(TmcDocumentWindow *d)
+{
+    const QList<MarkerReading> m = d->markers->readings(d->markers->graph());
+    if (m.size() < 2 || !m[0].valid || !m[1].valid)
+        return std::pair(0.0, 0.0);
+    return std::pair(std::min(m[0].param, m[1].param), std::max(m[0].param, m[1].param));
+}
+
+void MainWindow::showSpectrogram()
+{
+    TmcDocumentWindow *d = activeDocument();
+    if (!d)
+        return;
+    CWinApp *app = AfxGetApp();
+    SpectrogramSettings settings;
+    settings.taper = app->GetProfileInt("Settings", "SpectrogramTaper", settings.taper);
+    settings.overlap = atof(app->GetProfileString("Settings", "SpectrogramOverlap", "75"));
+    settings.depth = atof(app->GetProfileString("Settings", "SpectrogramDepth", "60"));
+    const auto save = [app](const SpectrogramSettings &s) {
+        app->WriteProfileInt("Settings", "SpectrogramTaper", s.taper);
+        app->WriteProfileString("Settings", "SpectrogramOverlap", QByteArray::number(s.overlap).constData());
+        app->WriteProfileString("Settings", "SpectrogramDepth", QByteArray::number(s.depth).constData());
+    };
+    (new SpectrogramWindow([d]() { return signalCurves(d->doc->grdoc); }, [d]() { return tmcDocStamp(d->doc->grdoc); },
+                           [d]() { return markerInterval(d); }, settings, save, this))->show();
+}
+
+/// @brief Файлы сигналов документа: рядом с ними ядро кладёт файлы датчиков.
+/// @param[in] doc  графики документа
+/// @return Полные пути без повторов.
+static QStringList signalFiles(const TMC_GR_DOC &doc)
+{
+    QStringList files;
+    for (int i = 0; i < doc.nGraph; ++i) {
+        const char *name = doc.psGraph[i].szFileName;
+        const QString path = name && *name ? QFileInfo(QString::fromLocal8Bit(name)).absoluteFilePath() : QString();
+        if (!path.isEmpty() && !files.contains(path, Qt::CaseInsensitive))
+            files << path;
+    }
+    return files;
+}
+
+void MainWindow::showSensors()
+{
+    TmcDocumentWindow *d = activeDocument();
+    if (!d)
+        return;
+    CWinApp *app = AfxGetApp();
+    SensorSettings settings;
+    settings.plot = app->GetProfileInt("Settings", "SensorPlot", settings.plot);
+    settings.amplitude = atof(app->GetProfileString("Settings", "SensorInputAmplitude", "0"));
+    settings.floor = atof(app->GetProfileString("Settings", "SensorFloor", "-40"));
+    const auto save = [app](const SensorSettings &s) {
+        app->WriteProfileInt("Settings", "SensorPlot", s.plot);
+        app->WriteProfileString("Settings", "SensorInputAmplitude", QByteArray::number(s.amplitude).constData());
+        app->WriteProfileString("Settings", "SensorFloor", QByteArray::number(s.floor).constData());
+    };
+    (new SensorWindow([d]() { return signalFiles(d->doc->grdoc); }, settings, save, this))->show();
+}
+
+void MainWindow::showSensorPulse()
+{
+    TmcDocumentWindow *d = activeDocument();
+    if (!d)
+        return;
+    CWinApp *app = AfxGetApp();
+    PulseSettings settings;
+    settings.plot = app->GetProfileInt("Settings", "SensorPulsePlot", settings.plot);
+    settings.input = app->GetProfileInt("Settings", "SensorPulseInput", settings.input) != 0;
+    settings.amplitude = atof(app->GetProfileString("Settings", "SensorInputAmplitude", "0"));
+    const auto save = [app](const PulseSettings &s) {
+        app->WriteProfileInt("Settings", "SensorPulsePlot", s.plot);
+        app->WriteProfileInt("Settings", "SensorPulseInput", s.input);
+        app->WriteProfileString("Settings", "SensorInputAmplitude", QByteArray::number(s.amplitude).constData());
+    };
+    (new PulseWindow([d]() { return signalFiles(d->doc->grdoc); }, settings, save, QString(), this))->show();
+}
+
+void MainWindow::showSensorArc()
+{
+    TmcDocumentWindow *d = activeDocument();
+    if (!d)
+        return;
+    CWinApp *app = AfxGetApp();
+    ArcSettings settings;
+    settings.view = app->GetProfileInt("Settings", "SensorArcView", settings.view);
+    settings.show = app->GetProfileInt("Settings", "SensorArcShow", settings.show);
+    settings.depth = atof(app->GetProfileString("Settings", "SensorArcDepth", "40"));
+    settings.marks = app->GetProfileInt("Settings", "SensorArcMarks", 1) != 0;
+    settings.amplitude = atof(app->GetProfileString("Settings", "SensorInputAmplitude", "0"));
+    const auto save = [app](const ArcSettings &s) {
+        app->WriteProfileInt("Settings", "SensorArcView", s.view);
+        app->WriteProfileInt("Settings", "SensorArcShow", s.show);
+        app->WriteProfileString("Settings", "SensorArcDepth", QByteArray::number(s.depth).constData());
+        app->WriteProfileInt("Settings", "SensorArcMarks", s.marks);
+        app->WriteProfileString("Settings", "SensorInputAmplitude", QByteArray::number(s.amplitude).constData());
+    };
+    (new ArcWindow([d]() { return signalFiles(d->doc->grdoc); }, settings, save, this))->show();
+}
+
+void MainWindow::showReflections()
+{
+    TmcDocumentWindow *d = activeDocument();
+    if (!d)
+        return;
+    CWinApp *app = AfxGetApp();
+    TdrSettings settings;
+    settings.view = app->GetProfileInt("Settings", "TdrView", settings.view);
+    settings.decibels = app->GetProfileInt("Settings", "TdrDb", settings.decibels) != 0;
+    settings.smooth = app->GetProfileInt("Settings", "TdrSmooth", settings.smooth) != 0;
+    settings.level = atof(app->GetProfileString("Settings", "TdrLevel", "-20"));
+    const auto save = [app](const TdrSettings &s) {
+        app->WriteProfileInt("Settings", "TdrView", s.view);
+        app->WriteProfileInt("Settings", "TdrDb", s.decibels);
+        app->WriteProfileInt("Settings", "TdrSmooth", s.smooth);
+        app->WriteProfileString("Settings", "TdrLevel", QByteArray::number(s.level).constData());
+    };
+    const auto source = [d]() {
+        std::vector<TdrFile> out;
+        for (const QString &path : signalFiles(d->doc->grdoc)) {
+            QFile f(path);
+            if (!f.open(QIODevice::ReadOnly))
+                continue;
+            const QByteArray text = f.readAll();
+            out.push_back({QFileInfo(path).fileName(), tmcsens::readPorts(text.constData(), size_t(text.size()))});
+        }
+        return out;
+    };
+    const auto stamp = [d]() {
+        size_t h = 1;
+        for (const QString &path : signalFiles(d->doc->grdoc)) {
+            const QFileInfo f(path);
+            h = qHashMulti(h, path, f.size(), f.lastModified().toMSecsSinceEpoch());
+        }
+        return h ? h : 1;
+    };
+    (new TdrWindow(source, stamp, [d]() { return markerInterval(d); }, settings, save, this))->show();
+}
+
+void MainWindow::showResonances()
+{
+    TmcDocumentWindow *d = activeDocument();
+    if (!d)
+        return;
+    CWinApp *app = AfxGetApp();
+    RingSettings settings;
+    settings.floor = atof(app->GetProfileString("Settings", "RingFloor", "-40"));
+    settings.most = app->GetProfileInt("Settings", "RingCount", settings.most);
+    const auto save = [app](const RingSettings &s) {
+        app->WriteProfileString("Settings", "RingFloor", QByteArray::number(s.floor).constData());
+        app->WriteProfileInt("Settings", "RingCount", s.most);
+    };
+    (new ResonanceWindow([d]() { return signalCurves(d->doc->grdoc); }, [d]() { return tmcDocStamp(d->doc->grdoc); },
+                         [d]() { return markerInterval(d); }, settings, save, this))->show();
+}
+
 void MainWindow::createToolBar()
 {
     QToolBar *tb = addToolBar(QStringLiteral("Toolbar"));
@@ -612,7 +965,10 @@ void MainWindow::onStatusText(int pane, const QString &text)
 
 TmcDocumentWindow *MainWindow::activeDocument() const
 {
+    // activeSubWindow() пуст, когда главное окно не на переднем плане; currentSubWindow() помнит последнее.
     QMdiSubWindow *sub = m_mdi->activeSubWindow();
+    if (!sub)
+        sub = m_mdi->currentSubWindow();
     if (!sub)
         return nullptr;
     for (TmcDocumentWindow *d : m_documents) {
@@ -734,7 +1090,14 @@ void MainWindow::createDocumentWindow(const QString &path, const QString &title)
 
     d->widget = new MfcViewWidget(this);
     d->widget->setView(d->view);
+    CTMCGROUTView *v = d->view;
+    new AutoFitScroll(d->widget, [v]() { const CSize s = v->FitSize(); return QSize(s.cx, s.cy); }, [v]() {
+        const CSize total = v->GetTotalSize();
+        v->SetScrollSizes(MM_HIMETRIC, total, CSize(total.cx / 2, total.cy / 2), CSize(total.cx / 50, total.cy / 50));
+    });
     connect(d->widget, &MfcViewWidget::statusTextChanged, this, &MainWindow::onStatusText);
+    d->markers = new GraphMarkers(d->widget, &v->markers, [v]() { return tmcMarkerGraph(v, true); });
+    connect(d->markers, &GraphMarkers::reported, this, [this](const QString &text) { onStatusText(0, text); });
 
     d->sub = m_mdi->addSubWindow(d->widget);
     d->sub->setWindowIcon(theme::appIcon());   // иконка программы (вариант A)
@@ -763,6 +1126,16 @@ void MainWindow::createDocumentWindow(const QString &path, const QString &title)
 
     // Вид читает документ и готовит графики — тот же порядок, что в MFC.
     d->widget->initialUpdate();
+
+    // Документ хранит только имена файлов: пока задание не посчитано, график пуст — надпись говорит почему.
+    new MissingNote(d->widget->viewport(), path, [d]() { return tmcMissingData(d->doc->grdoc); },
+                    [this](const QString &other) { openDocument(other); }, [v, d]() { return tmcPlotRect(v, d->widget); });
+    // Щелчок по ошибке в подписи кривой открывает пояснение.
+    new CurveErrors(d->widget, [v]() {
+        return TmcMarkerAccess::Faults(v, [](const auto &g) {
+            return (g.nMod1 == 0 ? tmci18n::tr("порт %1, падающая волна", "port %1, incident wave") : tmci18n::tr("порт %1, рассеянная волна", "port %1, scattered wave")).arg(g.nInp1);
+        });
+    });
 
     m_documents.append(d);
     if (m_recent && !path.isEmpty())
@@ -866,6 +1239,7 @@ void MainWindow::updateMenuForDocument()
                              id == ID_APP_EXIT || id == ID_APP_ABOUT);
         it.value()->setEnabled(always || hasDoc);
     }
+    m_viewport->setDocumentOpen(hasDoc);
 }
 
 void MainWindow::updateCommandStates()

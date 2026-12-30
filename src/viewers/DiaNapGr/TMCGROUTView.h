@@ -11,6 +11,8 @@
 /// @see https://www.tamic.ru/docs/code/tmc-dn.html#drawing
 #include <Tmcgrviw.h>
 #include <COMPLEX1.H>
+#include "graphfit.h"
+#include "markertools.h"
 
 /// @brief Выводит текст в левую ячейку строки состояния главного окна (координаты под мышью).
 ///
@@ -53,6 +55,11 @@ protected: // create from serialization only
 
 // Attributes
 public:
+	/// Маркеры на кривых; ставит и убирает их `GraphMarkers`.
+	tmcmark::Set markers;
+	/// @brief Возвращает размер рисунка вместе с подписями кривых.
+	/// @return Размер, пиксели экрана.
+	CSize FitSize( void );
 	/// Время запуска расчёта ДН, с (для поля «Elaps. Time» окна прогресса).
 	time_t ltime_start;
 	/// @brief Возвращает документ вида.
@@ -157,6 +164,9 @@ protected:
 	/// Во время расчёта команда не действует.
 	afx_msg void OnEditDocument();
 	/// @brief Таймер 1 (каждые 10 с): если файл документа или файлы `.DAT` изменились (и расчёт не идёт), считает ДН заново и перерисовывает.
+	///
+	/// Если документ записала сама программа (масштаб, сдвиг, цвет), полного расчёта нет: ДН только приводятся к
+	/// новому диапазону углов, и то если команда не сделала этого сама (`CTMCGROUTDoc::AcceptOwnWrite`).
 	/// @param[in] nIDEvent номер таймера
 	/// @see https://www.tamic.ru/docs/code/tmc-dn.html#auto-refresh
 	afx_msg void OnTimer(UINT_PTR nIDEvent);
@@ -293,6 +303,15 @@ private:
 	BOOL FlagDrawMouseCoordMove;
 	/// TRUE — при первом рисовании подогнать область графика под окно (нет сохранённого размера).
 	BOOL FlagResizeInit;
+	/// Маркеры читают построенный график и выводят отсчёты тем же шрифтом.
+	friend struct TmcMarkerAccess;
+	/// Размеры подписей и подгон области графика под окно.
+	TmcGraphFit graphFit;
+	/// Ширина последнего текста, выведенного `VTextOut`, 0.01 мм.
+	int nTextWidth;
+	/// @brief Подгоняет область графика под окно (при печати — под лист), если подгон включён.
+	/// @param[in] pDC контекст рисования, настроенный `OnPrepareDC`
+	void FitToWindow( CDC *pDC );
 	/// TRUE — последний щелчок был в области графика (координаты показаны).
 	BOOL FlagDrawMouseCoord;
 	/// @brief Проводит отрезок графика `i` из текущей точки в (nX, nY) его цветом, типом и толщиной.

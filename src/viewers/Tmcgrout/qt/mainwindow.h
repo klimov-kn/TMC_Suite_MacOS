@@ -29,6 +29,7 @@ class MfcViewWidget;
 class CTMCGROUTDoc;
 class CTMCGROUTView;
 class CMainFrame;
+class GraphMarkers;
 
 /// Одно окно документа: документ, вид и виджет-хозяин живут вместе.
 /// Владеет главное окно (`MainWindow::m_documents`); удаляются в деструкторе главного окна.
@@ -40,6 +41,8 @@ struct TmcDocumentWindow
     CTMCGROUTView *view = nullptr;
     /// Виджет-хозяин вида; принадлежит подокну MDI (удаляет Qt).
     MfcViewWidget *widget = nullptr;
+    /// Маркеры графика; принадлежат виджету.
+    GraphMarkers *markers = nullptr;
     /// Подокно MDI документа; принадлежит области MDI.
     QMdiSubWindow *sub = nullptr;
 };
@@ -91,8 +94,35 @@ private slots:
     /// ID_WINDOW_ARRANGE: выстроить свёрнутые дочерние окна вдоль нижнего края.
     void arrangeIcons();
 
+    /// @brief Кнопка Phase difference of two curves в окне Viewport: окно разности фаз кривых активного документа.
+    /// @see https://www.tamic.ru/docs/code/tmcgrout.html#phase-view
+    void showPhaseDifference();
+    /// @brief Кнопка Smith chart в окне Viewport: окно диаграммы Смита для кривых отражения активного документа.
+    /// @see https://www.tamic.ru/docs/code/tmcgrout.html#smith
+    void showSmithChart();
+    /// @brief Кнопка Matching analysis в окне Viewport: окно анализа согласования для элементов S активного документа.
+    /// @see https://www.tamic.ru/docs/code/tmcgrout.html#match
+    void showMatching();
+    /// @brief Открывает окно «Расстояние до неоднородности (по S11)».
+    void showFault();
+    /// @brief Открывает полярную диаграмму S.
+    void showPolarElements();
+    /// @brief Открывает график |S| и фазы с двумя осями Y.
+    void showTwoAxes();
+    /// @brief Открывает матрицы Z, Y, ABCD и невзаимность.
+    void showNetwork();
+    void showReference();
+    void showBalance();
+    void showFamily();
+
 private:
-    /// @brief Строит меню File, Edit, View, Config, Window, Help по таблицам команд; добавляет список недавних файлов, выбор языка и флажок разворота фазы.
+    /// @brief Наполняет блок графиков окна Viewport: графики в отдельных окнах, картинка и данные, маркеры, вид фазы, флажки.
+    /// @see https://www.tamic.ru/docs/code/viewers-common.html#viewport
+    void createViewportPanel();
+    /// @brief Добавляет в окно Viewport список Phase view; читает сохранённый вид фазы.
+    /// @param[in] unwrapAction прежний флажок разворота; доступен только при виде «как раньше»
+    void createPhaseChoice(QAction *unwrapAction);
+    /// @brief Строит меню File, Edit, View, Config, Window, Help по таблицам команд; добавляет список недавних файлов и выбор языка.
     void createMenus();
     /// @brief Строит панель инструментов по таблице `kToolBar` (порядок и подсказки из ресурсов Windows-версии).
     void createToolBar();
@@ -142,6 +172,8 @@ private:
     QLabel              *m_statusExtra = nullptr;
     /// Рамка `CMainFrame` — главное окно для кода вьювера; владеет главное окно.
     CMainFrame          *m_frame = nullptr;   // строка состояния для кода из MFC-версии
+    /// Блок графиков в окне Viewport.
+    class ViewportPanel *m_viewport = nullptr;
     /// Меню Window.
     QMenu               *m_windowMenu = nullptr;
     QList<QAction*>      m_windowListActions;   // список окон в меню Window

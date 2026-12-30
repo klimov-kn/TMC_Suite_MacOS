@@ -32,6 +32,7 @@ class MfcViewWidget;
 class CTMCGROUTDoc;
 class CTMCGROUTView;
 class CMainFrame;
+class GraphMarkers;
 
 /// Одно окно документа: документ, вид и виджет-хозяин живут вместе.
 /// Владеет главное окно (`MainWindow::m_documents`); удаляются в деструкторе главного окна.
@@ -43,6 +44,8 @@ struct TmcDocumentWindow
     CTMCGROUTView *view = nullptr;
     /// Виджет-хозяин вида (`DnViewWidget`); принадлежит подокну MDI (удаляет Qt).
     MfcViewWidget *widget = nullptr;
+    /// Маркеры графика; принадлежат виджету.
+    GraphMarkers *markers = nullptr;
     /// Подокно MDI документа; принадлежит области MDI.
     QMdiSubWindow *sub = nullptr;
 };
@@ -79,6 +82,20 @@ public:
     /// Windows-версия, запущенная без имени файла (tmcgrout.cpp:99-115).
     bool openMostRecent();
 
+    /// @brief Открывает все частоты многочастотного расчёта одним документом.
+    /// @param[in] path  любой из файлов `<имя>_<частота>MHz.DAT`
+    /// @note Документ `<имя>_all.dop` создаётся рядом с файлами; частоты в имени нет или запись не
+    ///       удалась — сообщение, ничего не открывается.
+    void openAllFrequencies(const QString &path);
+    /// @brief Открывает окно «ЭПР объекта» по файлам `.t`.
+    /// @param[in] path  любой файл серии; остальные углы, частоты и пустая сцена находятся по именам
+    /// @note Файл не подходит — сообщение, окно не создаётся.
+    /// @see https://www.tamic.ru/docs/code/tmc-dn.html#echo
+    void openEcho(const QString &path);
+    /// @brief Открывает окно «Дальний датчик»: импульс за пределами счётной области по файлам ДН на многих частотах.
+    /// @param[in] path  файл `.DAT` любой частоты
+    void openFar(const QString &path);
+
     /// Текст в строку состояния от кода Windows-версии (PutTrace, PutStatistics).
     /// @param[in] pane номер ячейки: 0 — левая, 1 — правая
     /// @param[in] text текст
@@ -102,9 +119,38 @@ private slots:
     /// @param[in] text текст
     void onStatusText(int pane, const QString &text);
 
+    /// @brief Кнопка Phase pattern в окне Viewport: окно фазовой диаграммы решёток активного документа.
+    /// @see https://www.tamic.ru/docs/code/tmc-dn.html#phase
+    /// @brief Открывает окно диаграмм по частоте.
+    /// @param[in] view  вид (`FrequencyMapView`); -1 — тот, что был в прошлый раз
+    void showFrequencyMap(int view);
+    /// @brief Открывает фазовую диаграмму.
+    void showPhasePattern();
+    /// @brief Кнопка Emitter phases в окне Viewport: окно фаз и амплитуд излучателей активного документа.
+    /// @see https://www.tamic.ru/docs/code/tmc-dn.html#phase
+    void showEmitters();
+    /// @brief Кнопка Polar pattern в окне Viewport: окно полярной диаграммы кривых активного документа.
+    /// @see https://www.tamic.ru/docs/code/tmc-dn.html#polar
+    void showPolarPattern();
+    /// @brief Команда File > Open all frequencies: выбор одного файла `.DAT` и открытие всех частот его расчёта.
+    /// @see https://www.tamic.ru/docs/code/tmc-dn.html#frequencies
+    void onOpenAllFrequencies();
+    /// @brief Команда File > Open RCS: выбор файла `.t` и показ ЭПР объекта.
+    /// @see https://www.tamic.ru/docs/code/tmc-dn.html#echo
+    void onOpenEcho();
+    /// @brief Команда «Дальний датчик»: файлы ДН открытого документа, а если их нет — выбор файла.
+    void onOpenFar();
+    /// @brief Показывает рассчитанные дальние датчики.
+    /// @param[in] file  файл `.t`
+    /// @param[in] arc   среди датчиков есть дуга
+    void showFar(const QString &file, bool arc);
+
 private:
     /// @brief Строит меню File, Edit, View (с подменю Zoom и Translate, флажками строки состояния и панели), Config (язык, редактор, цвета, шрифт), Window, Help по таблицам команд.
     void createMenus();
+    /// @brief Наполняет блок графиков окна Viewport: диаграммы, картинка и данные, маркеры, флажки.
+    /// @see https://www.tamic.ru/docs/code/viewers-common.html#viewport
+    void createViewportPanel();
     /// @brief Строит панель инструментов по таблице `kToolBar` (порядок и подсказки из ресурсов Windows-версии).
     void createToolBar();
     /// @brief Создаёт строку состояния из двух ячеек (`Ready` и пустая правая).
@@ -172,6 +218,8 @@ private:
     CMainFrame          *m_frame = nullptr;   // строка состояния для кода из MFC-версии
     /// Хозяин строки состояния рамки (`StatusBarHost`); владеет главное окно.
     class MfcQtHost     *m_statusHost = nullptr;  // хозяин этой строки состояния
+    /// Блок графиков в окне Viewport.
+    class ViewportPanel *m_viewport = nullptr;
     /// Меню Window.
     QMenu               *m_windowMenu = nullptr;
     QList<QAction*>      m_windowListActions;   // пункты списка открытых окон

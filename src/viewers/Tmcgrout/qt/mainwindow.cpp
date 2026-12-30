@@ -3,9 +3,12 @@
 ///
 /// Часть модуля «Вьювер TMCGROUT». Описание методов — в `mainwindow.h`.
 /// @see https://www.tamic.ru/docs/code/tmcgrout.html#commands
+#include "fullscreen.h"
 #include "aboutbox.h"
 #include "mainwindow.h"
 
+#include <QSet>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QFileDialog>
@@ -18,7 +21,9 @@
 #include <QStatusBar>
 #include <QToolBar>
 
+#include "filedrop.h"
 #include "mfcviewwidget.h"
+#include "welcomepanel.h"
 #include "printsupport.h"
 #include "recentfiles.h"
 #include <QDir>
@@ -28,11 +33,30 @@
 #include "i18n/tmci18n.h"
 #include "mousewatchdog.h"
 #include "windowplacement.h"
+#include "curvewindow.h"
+#include "elementwindows.h"
+#include "faultwindow.h"
+#include "matchwindow.h"
+#include "networkwindow.h"
+#include "balancewindow.h"
+#include "familywindow.h"
+#include "referencewindow.h"
+#include "sensortools.h"
+#include "smithwindow.h"
+#include "TmcPowerBalance.h"
+#include "autofit.h"
+#include "liverefresh.h"
+#include "missingnote.h"
+#include "viewpicture.h"
+#include "viewportpanel.h"
 
 // Классы, перенесённые из Windows-версии: документ, вид и рамка окна.
 #include "TMCGROUTDoc.h"
 #include "TMCGROUTView.h"
 #include "MainFrm.h"
+#include "TmcPhaseView.h"
+#include "docstamp.h"
+#include "markerlink.h"
 #include "resource.h"
 
 // Д-8: способ разворота фазы в графиках-выражениях (tmcgrexpression.cpp Windows-версии):
@@ -216,6 +240,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_mdi, &QMdiArea::subWindowActivated, this, &MainWindow::onSubWindowActivated);
 
     createMenus();
+    createViewportPanel();
 
     // Перед показом каждого меню обновляем состояние его пунктов — тот же
     // порядок, что был в MFC: каркас опрашивал обработчики обновления,
@@ -245,6 +270,16 @@ MainWindow::MainWindow(QWidget *parent)
     // программа может перестать отвечать после перетаскивания.
     tmcui::installMouseGrabWatchdog(this);
     updateMenuForDocument();
+
+    m_recent->showIn(new WelcomePanel(m_mdi, [this]() { onOpenDocument(); }));
+    filedrop::Options drop;
+    drop.suffixes = {QStringLiteral("soc"), QStringLiteral("$oc"), QStringLiteral("s"), QStringLiteral("s2p"), QStringLiteral("s4p"), QStringLiteral("s6p"), QStringLiteral("s8p"), QStringLiteral("tab")};
+    drop.many = true;
+    drop.open = [this](const QStringList &files) {
+        for (const QString &file : files)
+            openDocument(file);
+    };
+    filedrop::install(this, drop);
 }
 
 MainWindow::~MainWindow()
@@ -344,6 +379,7 @@ void MainWindow::createMenus()
     statusAction->setCheckable(true);
     statusAction->setChecked(true);
     connect(statusAction, &QAction::toggled, this, [this](bool on) { statusBar()->setVisible(on); });
+    addDocumentFullScreen(this, m_mdi, view);
     view->addAction(statusAction);
 
     QAction *toolbarAction = new QAction(QStringLiteral("&Toolbar"), this);
@@ -357,26 +393,13 @@ void MainWindow::createMenus()
 
     QMenu *config = menuBar()->addMenu(QStringLiteral("&Config"));
     tmci18n::addLanguageMenu(config);   // язык интерфейса (новое)
+    tmcskin::addThemeMenu(config);
     config->addSeparator();
     config->addAction(makeAction(ID_CONFIG_EDITOR, QStringLiteral("&Editor")));
     QMenu *color = config->addMenu(QStringLiteral("&Color"));
     for (const MenuItem &it : kColorMenu)
         color->addAction(makeAction(it.id, QString::fromLatin1(it.text)));
     config->addAction(makeAction(ID_CONFIG_FONT, QStringLiteral("&Font")));
-    // Д-8: флажок разворота фазы; выбор хранится в настройках программы.
-    config->addSeparator();
-    QAction *phaseAction = new QAction(QStringLiteral("Phase unwrapping: standard (threshold pi)"), this);
-    phaseAction->setObjectName(QStringLiteral("actionPhaseUnwrap"));
-    phaseAction->setCheckable(true);
-    g_nTmcPhaseUnwrap = (AfxGetApp()->GetProfileInt("Settings", "PhaseUnwrap", 0) == 1) ? 1 : 0;
-    phaseAction->setChecked(g_nTmcPhaseUnwrap == 1);
-    connect(phaseAction, &QAction::toggled, this, [this](bool on) {
-        g_nTmcPhaseUnwrap = on ? 1 : 0;
-        AfxGetApp()->WriteProfileInt("Settings", "PhaseUnwrap", g_nTmcPhaseUnwrap);
-        if (activeDocument())
-            dispatch(ID_VIEW_GRAPHICS);   // перерисовать графики активного окна
-    });
-    config->addAction(phaseAction);
 
     // Меню Window — четыре пункта ресурса (IDR_TMCGROTYPE), к которым каркас
     // MFC сам дописывал список открытых окон; его собирает rebuildWindowMenu.
@@ -493,6 +516,552 @@ void MainWindow::arrangeIcons()
     }
 }
 
+void MainWindow::createViewportPanel()
+{
+    m_viewport = new ViewportPanel(this);
+    connect(m_viewport, &ViewportPanel::reported, this, [this](const QString &text) { onStatusText(0, text); });
+    m_viewport->setGraphKinds({{"Амплитуда |S| от частоты", "Amplitude |S| against frequency", "IDC_GREDIT_SFILENAME3"},
+                               {"Ослабление L = −20·lg|S| от частоты, дБ", "Attenuation L = -20 lg|S| against frequency, dB", "IDC_GREDIT_SFILENAME2"},
+                               {"Фаза S от частоты, градусы", "Phase of S against frequency, degrees", "IDC_GREDIT_SFILENAME5"},
+                               {"Фаза S от частоты, радианы", "Phase of S against frequency, radians", "IDC_GREDIT_SFILENAME4"},
+                               {"КСВ от частоты", "VSWR against frequency", "IDC_GRPAR_YSKSV1"}});
+    m_viewport->addChart(QStringLiteral("Smith chart..."), "actionSmithChart", [this]() { showSmithChart(); });
+    m_viewport->addChart(QStringLiteral("S21 on a polar chart..."), "actionPolarElements", [this]() { showPolarElements(); });
+    m_viewport->addChart(QStringLiteral("|S| in dB and phase together..."), "actionTwoAxes", [this]() { showTwoAxes(); });
+    m_viewport->addChart(QStringLiteral("Z, Y, ABCD, non-reciprocity..."), "actionNetwork", [this]() { showNetwork(); });
+    m_viewport->addChart(QStringLiteral("Matching analysis..."), "actionMatching", [this]() { showMatching(); });
+    m_viewport->addChart(QStringLiteral("Distance to a discontinuity (from S11)..."), "actionFault", [this]() { showFault(); });
+    m_viewport->addChart(QStringLiteral("Family of curves over N, B, nu..."), "actionFamily", [this]() { showFamily(); });
+    m_viewport->addChart(QStringLiteral("Power balance and efficiency..."), "actionBalance", [this]() { showBalance(); });
+    m_viewport->addChart(QStringLiteral("Comparison with the exact solution..."), "actionReference", [this]() { showReference(); });
+    m_viewport->addChart(QStringLiteral("Phase difference of two curves..."), "actionPhaseDifference", [this]() { showPhaseDifference(); });
+    m_viewport->addGraphTools({
+        [this]() {
+            TmcDocumentWindow *d = activeDocument();
+            if (!d)
+                return QImage();
+            const CSize size = d->view->FitSize();
+            return d->widget->picture(QSize(size.cx, size.cy));
+        },
+        [this]() {
+            TmcDocumentWindow *d = activeDocument();
+            if (!d)
+                return VectorPicture();
+            const CSize size = d->view->FitSize();
+            return viewPicture(d->view, d->widget->viewport(), QSize(size.cx, size.cy));
+        },
+        [this]() {
+            TmcDocumentWindow *d = activeDocument();
+            return d ? d->markers->graph() : MarkerGraph();
+        },
+        [this]() {
+            TmcDocumentWindow *d = activeDocument();
+            return d ? QString::fromLocal8Bit(d->doc->GetPathName()) : QString();
+        }});
+    m_viewport->addTools(GraphMarkers::createActions(this, [this]() {
+        TmcDocumentWindow *d = activeDocument();
+        return d ? d->markers : nullptr;
+    }));
+    // Д-8: флажок разворота фазы; выбор хранится в настройках программы.
+    QAction *unwrap = new QAction(QStringLiteral("Phase unwrapping: standard (threshold pi)"), this);
+    unwrap->setObjectName(QStringLiteral("actionPhaseUnwrap"));
+    unwrap->setCheckable(true);
+    g_nTmcPhaseUnwrap = (AfxGetApp()->GetProfileInt("Settings", "PhaseUnwrap", 0) == 1) ? 1 : 0;
+    unwrap->setChecked(g_nTmcPhaseUnwrap == 1);
+    connect(unwrap, &QAction::toggled, this, [this](bool on) {
+        g_nTmcPhaseUnwrap = on ? 1 : 0;
+        AfxGetApp()->WriteProfileInt("Settings", "PhaseUnwrap", g_nTmcPhaseUnwrap);
+        if (activeDocument())
+            dispatch(ID_VIEW_GRAPHICS);   // перерисовать графики активного окна
+    });
+    m_viewport->addFlag(unwrap);
+    createPhaseChoice(unwrap);
+    tmcInstallLabels(this, [this]() {
+        for (TmcDocumentWindow *d : m_documents)
+            d->widget->viewport()->update();
+        if (TmcDocumentWindow *d = activeDocument())
+            TmcMarkerAccess::RefreshStatus(d->view);
+    });
+    MfcViewWidget::statusDecoder = tmcDrawnText;
+    m_viewport->addChoice(QStringLiteral("File name in the curve label"),
+                          createFileLabelChoice(this, AfxGetApp()->GetProfileInt("Settings", "FileInLabel", tmclabel::SEVERAL), [this](int mode) {
+                              AfxGetApp()->WriteProfileInt("Settings", "FileInLabel", mode);
+                              for (TmcDocumentWindow *d : m_documents)
+                                  d->widget->viewport()->update();
+                          }), {}, nullptr);
+    m_viewport->addChoice(QStringLiteral("task data"),
+                          createTaskLabelChoice(this, AfxGetApp()->GetProfileInt("Settings", "TaskInLabel", tmclabel::SEVERAL), [this](int mode) {
+                              AfxGetApp()->WriteProfileInt("Settings", "TaskInLabel", mode);
+                              for (TmcDocumentWindow *d : m_documents)
+                                  d->widget->viewport()->update();
+                          }), {}, nullptr, true);
+    m_viewport->addFlag(AutoFitScroll::createAction(this, AfxGetApp()->GetProfileInt("Settings", "AutoFit", 1) == 1, [this](bool on) {
+        AfxGetApp()->WriteProfileInt("Settings", "AutoFit", on ? 1 : 0);
+        for (TmcDocumentWindow *d : m_documents)
+            d->widget->viewport()->update();
+    }));
+    // Пока ядро считает, файлы проверяются раз в секунду — тем же кодом вида, что и раз в 10 с.
+    LiveRefresh *live = new LiveRefresh(AfxGetApp()->GetProfileInt("Settings", "LiveRefresh", 1) == 1,
+        [this]() {
+            for (TmcDocumentWindow *d : m_documents)
+                if (d->sub->isVisible())
+                    static_cast<CScrollView *>(d->view)->OnTimer(1);
+        },
+        [](bool on) { AfxGetApp()->WriteProfileInt("Settings", "LiveRefresh", on ? 1 : 0); }, this);
+    m_viewport->addFlag(live->action());
+}
+
+void MainWindow::createPhaseChoice(QAction *unwrapAction)
+{
+    /// @brief Строка списка: вид фазы, имя объекта, подпись.
+    struct Item
+    {
+        /// Вид фазы.
+        TmcPhaseView view;
+        /// Имя объекта действия.
+        const char *name;
+        /// Подпись.
+        const char *text;
+    };
+    static const Item items[] = {
+        { TMC_PHASE_LEGACY,     "actionPhaseViewLegacy",     "As before" },
+        { TMC_PHASE_WRAPPED,    "actionPhaseViewWrapped",    "-180 ... +180 deg" },
+        { TMC_PHASE_CONTINUOUS, "actionPhaseViewContinuous", "Continuous" },
+        { TMC_PHASE_DELAY,      "actionPhaseViewDelay",      "Group delay, ns" },
+        { TMC_PHASE_DEVIATION,  "actionPhaseViewDeviation",  "Deviation from linear phase" },
+    };
+    const int saved = AfxGetApp()->GetProfileInt("Settings", "PhaseView", TMC_PHASE_LEGACY);
+    g_nTmcPhaseView = saved >= TMC_PHASE_LEGACY && saved <= TMC_PHASE_DEVIATION ? saved : TMC_PHASE_LEGACY;
+
+    QActionGroup *group = new QActionGroup(this);
+    group->setObjectName(QStringLiteral("phaseView"));
+    for (const Item &it : items) {
+        QAction *a = new QAction(QString::fromLatin1(it.text), this);
+        a->setObjectName(QString::fromLatin1(it.name));
+        a->setCheckable(true);
+        a->setChecked(it.view == g_nTmcPhaseView);
+        group->addAction(a);
+        const int view = it.view;
+        connect(a, &QAction::triggered, this, [this, view, unwrapAction]() {
+            g_nTmcPhaseView = view;
+            AfxGetApp()->WriteProfileInt("Settings", "PhaseView", view);
+            unwrapAction->setEnabled(view == TMC_PHASE_LEGACY);
+            // Настройка общая: перестраиваются все окна; ось на фазу переключает только активное.
+            // В окне «Параметры окна» величину оси Y выбрал сам пользователь — она остаётся.
+            TmcDocumentWindow *active = activeDocument();
+            for (TmcDocumentWindow *d : m_documents) {
+                if (!d->sub->isVisible())
+                    continue;
+                d->view->TmcPhaseViewChanged(d == active && view != TMC_PHASE_LEGACY && !m_viewport->applying());
+                d->widget->viewport()->update();
+            }
+            updateCommandStates();
+        });
+    }
+    // Остальные виды разворачивают фазу сами — прежний флажок на них не действует.
+    unwrapAction->setEnabled(g_nTmcPhaseView == TMC_PHASE_LEGACY);
+    // Фаза в градусах; радианы, если они уже выбраны, остаются.
+    m_viewport->addChoice(QStringLiteral("Phase view"), group,
+                          {QStringLiteral("IDC_GREDIT_SFILENAME5"), QStringLiteral("IDC_GREDIT_SFILENAME4")}, unwrapAction);
+}
+
+/// @brief Собирает фазы показываемых кривых документа: абсцисса — частота, ГГц; фаза — градусы.
+/// @param[in] doc  графики документа
+/// @return Кривые с данными в порядке документа; имя — подпись или номер кривой.
+static std::vector<PhaseCurve> phaseCurves(const TMC_GR_DOC &doc)
+{
+    std::vector<PhaseCurve> curves;
+    for (int i = 0; i < doc.nGraph; ++i) {
+        const TMC_GR_DOC1 &g = doc.psGraph[i];
+        if (!g.OutFlag || g.nPoint <= 0 || !g.pFreq)
+            continue;
+        PhaseCurve c;
+        c.name = tmcCurveName(doc, i);
+        for (int j = 0; j < g.nPoint; ++j)
+            c.x.push_back(g.pFreq[j] * 1e-9);
+        c.phase = TmcPhaseCurve(g, g.nPoint, false, false);
+        curves.push_back(c);
+    }
+    return curves;
+}
+
+void MainWindow::showPhaseDifference()
+{
+    TmcDocumentWindow *d = activeDocument();
+    if (!d)
+        return;
+    const auto source = [d]() { return phaseCurves(d->doc->grdoc); };
+    const auto stamp = [d]() { return tmcDocStamp(d->doc->grdoc); };
+    (new PhaseDifferenceWindow(source, stamp, []() { return tmci18n::tr("Частота, ГГц", "Frequency, GHz"); },
+         []() { return tmci18n::tr("arg A - arg B. Плюс: фаза A опережает фазу B (множитель времени exp(+jwt)).",
+                     "arg A - arg B. Positive: the phase of A leads that of B (time factor exp(+jwt))."); },
+         this))->show();
+}
+
+/// @brief Собирает кривые отражения документа: вход и мода приёмника совпадают с возбуждёнными.
+/// @param[in] doc  графики документа
+/// @return Показываемые кривые с данными; остальные показываемые — в списке имён `skipped`.
+static SmithData smithCurves(const TMC_GR_DOC &doc)
+{
+    SmithData data;
+    for (int i = 0; i < doc.nGraph; ++i) {
+        const TMC_GR_DOC1 &g = doc.psGraph[i];
+        if (!g.OutFlag || g.nPoint <= 0 || !g.pFreq)
+            continue;
+        RoundCurve c;
+        c.id = i;
+        c.name = tmcCurveName(doc, i);
+        // У выражения над S-параметрами есть модуль и фаза, но сопротивления оно не имеет.
+        if (!g.pSmatr || g.pcExpr || g.nInp1 != g.nInp2 || g.nMod1 != g.nMod2) {
+            data.skipped << c.name;
+            continue;
+        }
+        c.color = TmcPenColor(COLORREF(g.LineColor));
+        for (int j = 0; j < g.nPoint; ++j) {
+            c.param.push_back(g.pFreq[j] * 1e-9);
+            c.point.emplace_back(double(g.pSmatr[j].x), double(g.pSmatr[j].y));
+        }
+        data.curves << c;
+    }
+    return data;
+}
+
+void MainWindow::showSmithChart()
+{
+    TmcDocumentWindow *d = activeDocument();
+    if (!d)
+        return;
+    CWinApp *app = AfxGetApp();
+    SmithSettings settings;
+    settings.grid = app->GetProfileInt("Settings", "SmithGrid", settings.grid);
+    settings.vswr = atof(app->GetProfileString("Settings", "SmithVswr", "2"));
+    settings.z0 = atof(app->GetProfileString("Settings", "SmithZ0", "0"));
+    const auto save = [app](const SmithSettings &s) {
+        app->WriteProfileInt("Settings", "SmithGrid", s.grid);
+        app->WriteProfileString("Settings", "SmithVswr", QByteArray::number(s.vswr).constData());
+        app->WriteProfileString("Settings", "SmithZ0", QByteArray::number(s.z0, 'g', 10).constData());
+    };
+    (new SmithWindow([d]() { return smithCurves(d->doc->grdoc); }, [d]() { return tmcDocStamp(d->doc->grdoc); },
+                     settings, save, this))->show();
+}
+
+/// @brief Собирает элементы S документа для анализа согласования.
+/// @param[in] doc  графики документа
+/// @return Показываемые кривые с данными, кроме выражений.
+static std::vector<MatchCurve> matchCurves(const TMC_GR_DOC &doc)
+{
+    std::vector<MatchCurve> curves;
+    for (int i = 0; i < doc.nGraph; ++i) {
+        const TMC_GR_DOC1 &g = doc.psGraph[i];
+        if (!g.OutFlag || g.nPoint <= 0 || !g.pFreq || !g.pSmatr || g.pcExpr)
+            continue;
+        MatchCurve c;
+        c.id = i;
+        c.name = tmcCurveName(doc, i);
+        c.color = TmcPenColor(COLORREF(g.LineColor));
+        c.reflection = g.nInp1 == g.nInp2 && g.nMod1 == g.nMod2;
+        c.input = g.nInp2;
+        c.mode = g.nMod2;
+        for (int j = 0; j < g.nPoint; ++j) {
+            c.freq.push_back(g.pFreq[j] * 1e-9);
+            c.s.emplace_back(double(g.pSmatr[j].x), double(g.pSmatr[j].y));
+        }
+        c.power = TmcColumnPower(g.szFileName, g.nInp2, g.nMod2, g.pFreq, g.nPoint);
+        curves.push_back(c);
+    }
+    return curves;
+}
+
+void MainWindow::showMatching()
+{
+    TmcDocumentWindow *d = activeDocument();
+    if (!d)
+        return;
+    CWinApp *app = AfxGetApp();
+    const auto number = [app](const char *key, double fallback) {
+        return atof(app->GetProfileString("Settings", key, QByteArray::number(fallback).constData()));
+    };
+    MatchSettings settings;
+    settings.view = app->GetProfileInt("Settings", "MatchView", settings.view);
+    settings.levelReflection = number("MatchLevelReflection", settings.levelReflection);
+    settings.levelTransmission = number("MatchLevelTransmission", settings.levelTransmission);
+    settings.marks = app->GetProfileInt("Settings", "MatchMarks", 1) != 0;
+    settings.width = number("MatchWidth", settings.width);
+    settings.eps = number("MatchEps", settings.eps);
+    const auto save = [app](const MatchSettings &s) {
+        const auto put = [app](const char *key, double v) {
+            app->WriteProfileString("Settings", key, QByteArray::number(v, 'g', 10).constData());
+        };
+        app->WriteProfileInt("Settings", "MatchView", s.view);
+        put("MatchLevelReflection", s.levelReflection);
+        put("MatchLevelTransmission", s.levelTransmission);
+        app->WriteProfileInt("Settings", "MatchMarks", s.marks);
+        put("MatchWidth", s.width);
+        put("MatchEps", s.eps);
+    };
+    (new MatchWindow([d]() { return matchCurves(d->doc->grdoc); }, [d]() { return tmcDocStamp(d->doc->grdoc); },
+                     settings, save, this))->show();
+}
+
+/// @brief Файлы данных документа без повторов.
+/// @param[in] doc  графики документа
+/// @return Пути, как они записаны в кривых.
+static QByteArrayList dataFiles(const TMC_GR_DOC &doc)
+{
+    QByteArrayList files;
+    for (int i = 0; i < doc.nGraph; ++i) {
+        const TMC_GR_DOC1 &g = doc.psGraph[i];
+        if (g.pcExpr || !g.szFileName || !*g.szFileName)
+            continue;
+        const QByteArray name(g.szFileName);
+        if (!files.contains(name))
+            files << name;
+    }
+    return files;
+}
+
+/// @brief Кривые документа и остальные рассчитанные элементы тех же файлов.
+///
+/// Документ, открытый прямо из `.s`, показывает один S11: S21 нужно взять из файла.
+/// @param[in] doc  графики документа
+/// @return Сначала кривые документа, затем элементы с `extra`; не больше 64.
+static std::vector<MatchCurve> elementCurves(const TMC_GR_DOC &doc)
+{
+    std::vector<MatchCurve> curves = matchCurves(doc);
+    const QByteArrayList files = dataFiles(doc);
+    constexpr int kMost = 64;
+    int count = 0;
+    for (int k = 0; k < files.size(); ++k) {
+        const TmcMatrixFile f = TmcReadMatrixFile(files[k].constData());
+        const int dim = int(f.ports.size());
+        // По столбцам: S21 — раньше S12, как и считают, возбуждая сначала вход 1.
+        for (int m = 0; m < dim * dim && count < kMost; ++m) {
+            const int n = (m % dim) * dim + m / dim;
+            const std::pair<int, int> to = f.ports[size_t(n / dim)], from = f.ports[size_t(n % dim)];
+            const bool calculated = std::any_of(f.s.begin(), f.s.end(), [n](const auto &s) { return std::isfinite(s[size_t(n)].real()); });
+            bool shown = false;
+            for (int i = 0; i < doc.nGraph; ++i) {
+                const TMC_GR_DOC1 &g = doc.psGraph[i];
+                shown = shown || (g.OutFlag && !g.pcExpr && g.szFileName && files[k] == g.szFileName && g.nInp1 == to.first && g.nMod1 == to.second
+                                  && g.nInp2 == from.first && g.nMod2 == from.second);
+            }
+            if (!calculated || shown)
+                continue;
+            MatchCurve c;
+            c.extra = true;
+            c.id = 100000 + 10000 * k + n;
+            const auto port = [](std::pair<int, int> p) { return QString::number(p.first) + (p.second > 1 ? QStringLiteral("(%1)").arg(p.second) : QString()); };
+            const bool plain = to.first < 10 && from.first < 10 && to.second == 1 && from.second == 1;
+            c.name = QStringLiteral("S") + port(to) + (plain ? QString() : QStringLiteral(",")) + port(from) + QLatin1Char(' ')
+                     + QFileInfo(QString::fromLocal8Bit(files[k])).completeBaseName();
+            c.color = seriesColor(count++);
+            c.reflection = to == from;
+            c.input = from.first;
+            c.mode = from.second;
+            for (size_t j = 0; j < f.freq.size(); ++j) {
+                c.freq.push_back(f.freq[j] * 1e-9);
+                c.s.push_back(f.s[j][size_t(n)]);
+            }
+            curves.push_back(c);
+        }
+    }
+    return curves;
+}
+
+/// @brief Ширина входа из заголовка файла `.t` того же расчёта, мм; 0 — файла или такого входа нет.
+/// @param[in] smatrix  путь к файлу `.s`
+/// @param[in] input    номер входа, с 1
+static double inputWidth(const QString &smatrix, int input)
+{
+    const QFileInfo s(smatrix);
+    QFile f(s.dir().filePath(s.completeBaseName() + QStringLiteral(".t")));
+    if (!f.open(QIODevice::ReadOnly))
+        return 0;
+    // Ширины стоят в заголовке: файл в десятки мегабайт целиком не нужен.
+    const QByteArray head = f.read(65536);
+    const tmcsens::Ports p = tmcsens::readPorts(head.constData(), size_t(head.size()));
+    return input >= 1 && input <= int(p.port.size()) ? p.port[size_t(input - 1)].width * 1000 : 0;
+}
+
+/// @brief Кривые отражения документа и его файлов.
+/// @param[in] doc  графики документа
+static std::vector<FaultCurve> faultCurves(const TMC_GR_DOC &doc)
+{
+    std::vector<FaultCurve> out;
+    const QByteArrayList files = dataFiles(doc);
+    for (MatchCurve &c : elementCurves(doc)) {
+        if (!c.reflection)
+            continue;
+        const QByteArray file = c.extra ? files.value((c.id - 100000) / 10000) : QByteArray(doc.psGraph[c.id].szFileName);
+        FaultCurve f;
+        f.width = inputWidth(QString::fromLocal8Bit(file), c.input);
+        f.curve = std::move(c);
+        out.push_back(std::move(f));
+    }
+    return out;
+}
+
+void MainWindow::showFault()
+{
+    TmcDocumentWindow *d = activeDocument();
+    if (!d)
+        return;
+    CWinApp *app = AfxGetApp();
+    FaultSettings settings;
+    settings.scale = app->GetProfileInt("Settings", "FaultScale", settings.scale);
+    settings.smooth = app->GetProfileInt("Settings", "FaultSmooth", 1) == 1;
+    settings.width = atof(app->GetProfileString("Settings", "FaultWidth", "0"));
+    settings.eps = atof(app->GetProfileString("Settings", "FaultEps", "1"));
+    const auto save = [app](const FaultSettings &s) {
+        app->WriteProfileInt("Settings", "FaultScale", s.scale);
+        app->WriteProfileInt("Settings", "FaultSmooth", s.smooth ? 1 : 0);
+        app->WriteProfileString("Settings", "FaultWidth", QByteArray::number(s.width, 'g', 10).constData());
+        app->WriteProfileString("Settings", "FaultEps", QByteArray::number(s.eps, 'g', 10).constData());
+    };
+    (new FaultWindow([d]() { return faultCurves(d->doc->grdoc); }, [d]() { return tmcDocStamp(d->doc->grdoc); }, settings, save, this))->show();
+}
+
+/// @brief Читает настройки окон элементов S.
+static ElementSettings elementSettings()
+{
+    CWinApp *app = AfxGetApp();
+    ElementSettings s;
+    s.decibels = app->GetProfileInt("Settings", "PolarElementDb", 0) == 1;
+    s.range = atof(app->GetProfileString("Settings", "PolarElementRange", "40"));
+    s.magnitude = app->GetProfileInt("Settings", "TwoAxesMagnitude", 0);
+    s.phase = app->GetProfileInt("Settings", "TwoAxesPhase", 0);
+    s.logX = app->GetProfileInt("Settings", "TwoAxesLog", 0) == 1;
+    return s;
+}
+
+void MainWindow::showPolarElements()
+{
+    TmcDocumentWindow *d = activeDocument();
+    if (!d)
+        return;
+    const auto save = [](const ElementSettings &s) {
+        AfxGetApp()->WriteProfileInt("Settings", "PolarElementDb", s.decibels);
+        AfxGetApp()->WriteProfileString("Settings", "PolarElementRange", QByteArray::number(s.range).constData());
+    };
+    (new PolarElementWindow([d]() { return elementCurves(d->doc->grdoc); }, [d]() { return tmcDocStamp(d->doc->grdoc); },
+                            elementSettings(), save, this))->show();
+}
+
+void MainWindow::showTwoAxes()
+{
+    TmcDocumentWindow *d = activeDocument();
+    if (!d)
+        return;
+    const auto save = [](const ElementSettings &s) {
+        AfxGetApp()->WriteProfileInt("Settings", "TwoAxesMagnitude", s.magnitude);
+        AfxGetApp()->WriteProfileInt("Settings", "TwoAxesPhase", s.phase);
+        AfxGetApp()->WriteProfileInt("Settings", "TwoAxesLog", s.logX);
+    };
+    (new TwoAxesWindow([d]() { return elementCurves(d->doc->grdoc); }, [d]() { return tmcDocStamp(d->doc->grdoc); },
+                       elementSettings(), save, this))->show();
+}
+
+/// @brief Читает матрицы S одного файла.
+/// @param[in] path  путь к `.s`
+/// @return Файл; без частот — формат другой или данных нет.
+static NetworkFile networkFile(const QString &path)
+{
+    TmcMatrixFile f = TmcReadMatrixFile(path.toLocal8Bit().constData());
+    NetworkFile n;
+    n.path = path;
+    n.name = QFileInfo(path).fileName();
+    for (const auto &[input, mode] : f.ports)
+        n.ports << QString::number(input) + (mode > 1 ? tmci18n::tr(" (мода %1)", " (mode %1)").arg(mode) : QString());
+    for (const double v : f.freq)
+        n.freq.push_back(v * 1e-9);
+    n.s = std::move(f.s);
+    return n;
+}
+
+/// @brief Читает матрицы S всех файлов документа.
+/// @param[in] doc  графики документа
+/// @return Файлы, в которых есть данные.
+static std::vector<NetworkFile> networkFiles(const TMC_GR_DOC &doc)
+{
+    std::vector<NetworkFile> out;
+    for (const QByteArray &name : dataFiles(doc)) {
+        NetworkFile n = networkFile(QString::fromLocal8Bit(name));
+        if (!n.freq.empty())
+            out.push_back(std::move(n));
+    }
+    return out;
+}
+
+/// @brief Файлы семейства: из документа и остальные варианты тех же заданий рядом с ними.
+/// @param[in] doc  графики документа
+static std::vector<FamilyFile> familyFiles(const TMC_GR_DOC &doc)
+{
+    std::vector<FamilyFile> out;
+    QSet<QString> seen;
+    const auto add = [&](NetworkFile &&n) {
+        if (n.freq.empty() || seen.contains(QFileInfo(n.path).absoluteFilePath().toLower()))
+            return;
+        seen << QFileInfo(n.path).absoluteFilePath().toLower();
+        const TaskInfo t = taskInfo(n.path);
+        out.push_back({std::move(n), t});
+    };
+    for (NetworkFile &n : networkFiles(doc)) {
+        const QString path = n.path;
+        add(std::move(n));
+        for (const QString &other : seriesFiles(path))
+            add(networkFile(other));
+    }
+    return out;
+}
+
+void MainWindow::showNetwork()
+{
+    TmcDocumentWindow *d = activeDocument();
+    if (!d)
+        return;
+    CWinApp *app = AfxGetApp();
+    NetworkSettings settings;
+    settings.view = app->GetProfileInt("Settings", "NetworkView", settings.view);
+    settings.part = app->GetProfileInt("Settings", "NetworkPart", settings.part);
+    settings.z0 = atof(app->GetProfileString("Settings", "NetworkZ0", "0"));
+    const auto save = [app](const NetworkSettings &s) {
+        app->WriteProfileInt("Settings", "NetworkView", s.view);
+        app->WriteProfileInt("Settings", "NetworkPart", s.part);
+        app->WriteProfileString("Settings", "NetworkZ0", QByteArray::number(s.z0, 'g', 10).constData());
+    };
+    (new NetworkWindow([d]() { return networkFiles(d->doc->grdoc); }, [d]() { return tmcDocStamp(d->doc->grdoc); },
+                       settings, save, this))->show();
+}
+
+void MainWindow::showReference()
+{
+    if (TmcDocumentWindow *d = activeDocument())
+        (new ReferenceWindow([d]() { return networkFiles(d->doc->grdoc); }, [d]() { return tmcDocStamp(d->doc->grdoc); },
+                             AfxGetApp()->GetProfileInt("Settings", "ReferenceView", REFERENCE_VIEW_DB),
+                             [](int v) { AfxGetApp()->WriteProfileInt("Settings", "ReferenceView", v); }, this))->show();
+}
+
+void MainWindow::showFamily()
+{
+    TmcDocumentWindow *d = activeDocument();
+    if (!d)
+        return;
+    FamilySettings settings;
+    settings.view = AfxGetApp()->GetProfileInt("Settings", "FamilyView", settings.view);
+    settings.quantity = AfxGetApp()->GetProfileInt("Settings", "FamilyQuantity", settings.quantity);
+    const auto save = [](const FamilySettings &s) {
+        AfxGetApp()->WriteProfileInt("Settings", "FamilyView", s.view);
+        AfxGetApp()->WriteProfileInt("Settings", "FamilyQuantity", s.quantity);
+    };
+    (new FamilyWindow([d]() { return familyFiles(d->doc->grdoc); }, [d]() { return tmcDocStamp(d->doc->grdoc); }, settings, save, this))->show();
+}
+
+void MainWindow::showBalance()
+{
+    if (TmcDocumentWindow *d = activeDocument())
+        (new BalanceWindow([d]() { return networkFiles(d->doc->grdoc); }, [d]() { return tmcDocStamp(d->doc->grdoc); }, this))->show();
+}
+
 void MainWindow::createToolBar()
 {
     QToolBar *tb = addToolBar(QStringLiteral("Toolbar"));
@@ -524,13 +1093,19 @@ void MainWindow::onStatusText(int pane, const QString &text)
 {
     if (pane <= 0)
         m_statusMain->setText(text);
-    else
-        m_statusExtra->setText(text);
+    else {
+        // После «; » вид добавляет замечание к величине Y — оно переводится отдельно.
+        const int cut = int(text.indexOf(QLatin1String("; ")));
+        m_statusExtra->setText(cut < 0 ? text : text.left(cut + 2) + tmci18n::translate(text.mid(cut + 2)));
+    }
 }
 
 TmcDocumentWindow *MainWindow::activeDocument() const
 {
+    // activeSubWindow() пуст, когда главное окно не на переднем плане; currentSubWindow() помнит последнее.
     QMdiSubWindow *sub = m_mdi->activeSubWindow();
+    if (!sub)
+        sub = m_mdi->currentSubWindow();
     if (!sub)
         return nullptr;
     for (TmcDocumentWindow *d : m_documents) {
@@ -654,7 +1229,19 @@ void MainWindow::createDocumentWindow(const QString &path, const QString &title)
 
     d->widget = new MfcViewWidget(this);
     d->widget->setView(d->view);
+    CTMCGROUTView *v = d->view;
+    new AutoFitScroll(d->widget, [v]() { const CSize s = v->FitSize(); return QSize(s.cx, s.cy); }, [v]() {
+        const CSize total = v->GetTotalSize();
+        v->SetScrollSizes(MM_HIMETRIC, total, CSize(total.cx / 2, total.cy / 2), CSize(total.cx / 50, total.cy / 50));
+    });
     connect(d->widget, &MfcViewWidget::statusTextChanged, this, &MainWindow::onStatusText);
+    d->markers = new GraphMarkers(d->widget, &v->markers, [v]() {
+        MarkerGraph g = tmcMarkerGraph(v, false);
+        // Отсчёты называются так же, как ось: у фазы подпись зависит от вида.
+        g.yName = tmcAxisName(v->AxisYName());
+        return g;
+    });
+    connect(d->markers, &GraphMarkers::reported, this, [this](const QString &text) { onStatusText(0, text); });
 
     d->sub = m_mdi->addSubWindow(d->widget);
     d->sub->setWindowIcon(theme::appIcon());   // иконка программы (вариант A)
@@ -680,6 +1267,16 @@ void MainWindow::createDocumentWindow(const QString &path, const QString &title)
 
     // Вид читает документ и готовит графики — тот же порядок, что в MFC.
     d->widget->initialUpdate();
+
+    // Документ хранит только имена файлов: пока задание не посчитано, график пуст — надпись говорит почему.
+    new MissingNote(d->widget->viewport(), path, [d]() { return tmcMissingData(d->doc->grdoc); },
+                    [this](const QString &other) { openDocument(other); }, [v, d]() { return tmcPlotRect(v, d->widget); });
+    // Щелчок по ошибке в подписи кривой открывает пояснение.
+    new CurveErrors(d->widget, [v]() {
+        return TmcMarkerAccess::Faults(v, [](const auto &g) {
+            return tmci18n::tr("элемент S, порт и тип волны %1 %2 — %3 %4", "S element, port and mode %1 %2 - %3 %4").arg(g.nInp1).arg(g.nMod1).arg(g.nInp2).arg(g.nMod2);
+        });
+    });
 
     m_documents.append(d);
     if (m_recent && !path.isEmpty())
@@ -739,6 +1336,7 @@ void MainWindow::updateMenuForDocument()
                              id == ID_APP_EXIT || id == ID_APP_ABOUT);
         it.value()->setEnabled(always || hasDoc);
     }
+    m_viewport->setDocumentOpen(hasDoc);
 }
 
 void MainWindow::updateCommandStates()
