@@ -11,7 +11,8 @@
 /// @see https://www.tamic.ru/docs/code/compat.html#gdi
 
 #include "mfc_gdi.h"
-#include "tmc_cp1251.h"
+#include "programtext.h"
+#include "skin/tmcskin.h"
 
 #include <QBrush>
 #include <QColor>
@@ -55,10 +56,21 @@ enum TmcColorRole { kRoleFill, kRoleStroke, kRoleText };
 /// возвращается без изменений.
 /// @param[in] c     исходный цвет
 /// @param[in] role  роль: заливка, линия или текст
+/// @param[in] paper TRUE — печать и рисунок на белом фоне: линии темнее, подписи чёрные
 /// @return Цвет для `QPainter`.
 /// @see https://www.tamic.ru/docs/code/compat.html#gdi-theme
-QColor themed(COLORREF c, TmcColorRole role)
+QColor darkThemed(COLORREF c, TmcColorRole role, BOOL paper)
 {
+    if (paper) {
+        // Лист белый: тёмный фон темы под подписями и светлые линии на нём недопустимы.
+        const int low = std::min({GetRValue(c), GetGValue(c), GetBValue(c)}), high = std::max({GetRValue(c), GetGValue(c), GetBValue(c)});
+        if (low == high)
+            return role == kRoleFill ? (low == 0 ? QColor(Qt::white) : toQColor(c)) : low == 0 || low == 255 ? QColor(Qt::black) : toQColor(c);
+        QColor own = darkThemed(c, role, FALSE);
+        while (role != kRoleFill && 0.299 * own.red() + 0.587 * own.green() + 0.114 * own.blue() > 140)
+            own = own.darker(120);
+        return own;
+    }
     const int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c);
     const auto is = [&](int R, int G, int B) { return r == R && g == G && b == B; };
     if (role == kRoleFill) {
@@ -78,13 +90,26 @@ QColor themed(COLORREF c, TmcColorRole role)
     if (is(255, 0, 255))   return QColor(0xb0, 0x7c, 0xff);   // accent-2
     if (is(255, 255, 0))   return QColor(0xff, 0xcf, 0x5c);   // accent-3
     if (is(0, 255, 255))   return QColor(0x7f, 0xd8, 0xff);   // голубой
-    if (is(0, 0, 128))     return QColor(0x1a, 0x9a, 0x83);   // тёмный accent
+    if (is(0, 0, 128))     return QColor(0x4f, 0x7d, 0xff);   // 6-я кривая файлов прежних версий
+    if (is(128, 20, 0))    return QColor(0xff, 0x7a, 0x45);   // 9-я кривая
+    if (is(0, 0, 192))     return QColor(0x6a, 0x8c, 0xff);
     if (is(128, 0, 0))     return QColor(0xc2, 0x48, 0x48);
     if (is(0, 128, 0))     return QColor(0x3f, 0xae, 0x68);
     if (is(128, 0, 128))   return QColor(0x7a, 0x55, 0xd6);
     if (is(128, 128, 0))   return QColor(0xc9, 0xa0, 0x3e);
     if (is(0, 128, 128))   return QColor(0x1a, 0x9a, 0x83);
     return toQColor(c);
+}
+
+/// @brief Цвет стандартной палитры Windows в действующем оформлении; параметры — как у `darkThemed`.
+QColor themed(COLORREF c, TmcColorRole role, BOOL paper = FALSE)
+{
+    const QColor dark = darkThemed(c, role, paper);
+    // Светлые пары зелёного и бирюзового рядом неразличимы: зелёная кривая — оливковая.
+    if (!paper && role == kRoleStroke && tmcskin::light() && c == RGB(0, 255, 0))
+        return tmcskin::color(0x9be35c);
+    // Цвет, выбранный пользователем, остаётся своим.
+    return paper || dark == toQColor(c) ? dark : tmcskin::color(dark);
 }
 
 // Число ли это (подпись деления оси, значение): такие строки — JetBrains Mono.
@@ -154,47 +179,13 @@ Qt::PenStyle toPenStyle(int style)
     }
 }
 
+using tmcui::fromProgram;   // подписи графиков: UTF-8, из прежних файлов — CP1251
 
 } // namespace
 
-// Кодировка строк в исходниках — CP1251 (комментарии и подписи Windows-версии).
-// Подписи графиков приходят из файлов задания, созданных на Windows, поэтому
-// перекодируем их так же, иначе русские названия превратятся в мусор.
-/// @brief Перекодирует строку из CP1251 в Unicode по таблице верхней половины кодовой страницы.
-/// @param[in] s    строка или NULL
-/// @param[in] len  длина, байт; < 0 — до нуля
-/// @return Строка Qt; пустая для NULL.
-QString fromCp1251(const char* s, int len)
+QColor TmcPenColor(COLORREF color)
 {
-    static const ushort table[128] = {
-        0x0402,0x0403,0x201A,0x0453,0x201E,0x2026,0x2020,0x2021,
-        0x20AC,0x2030,0x0409,0x2039,0x040A,0x040C,0x040B,0x040F,
-        0x0452,0x2018,0x2019,0x201C,0x201D,0x2022,0x2013,0x2014,
-        0x0098,0x2122,0x0459,0x203A,0x045A,0x045C,0x045B,0x045F,
-        0x00A0,0x040E,0x045E,0x0408,0x00A4,0x0490,0x00A6,0x00A7,
-        0x0401,0x00A9,0x0404,0x00AB,0x00AC,0x00AD,0x00AE,0x0407,
-        0x00B0,0x00B1,0x0406,0x0456,0x0491,0x00B5,0x00B6,0x00B7,
-        0x0451,0x2116,0x0454,0x00BB,0x0458,0x0405,0x0455,0x0457,
-        0x0410,0x0411,0x0412,0x0413,0x0414,0x0415,0x0416,0x0417,
-        0x0418,0x0419,0x041A,0x041B,0x041C,0x041D,0x041E,0x041F,
-        0x0420,0x0421,0x0422,0x0423,0x0424,0x0425,0x0426,0x0427,
-        0x0428,0x0429,0x042A,0x042B,0x042C,0x042D,0x042E,0x042F,
-        0x0430,0x0431,0x0432,0x0433,0x0434,0x0435,0x0436,0x0437,
-        0x0438,0x0439,0x043A,0x043B,0x043C,0x043D,0x043E,0x043F,
-        0x0440,0x0441,0x0442,0x0443,0x0444,0x0445,0x0446,0x0447,
-        0x0448,0x0449,0x044A,0x044B,0x044C,0x044D,0x044E,0x044F,
-    };
-    QString out;
-    if (!s)
-        return out;
-    if (len < 0)
-        len = int(std::strlen(s));
-    out.reserve(len);
-    for (int i = 0; i < len; ++i) {
-        unsigned char ch = static_cast<unsigned char>(s[i]);
-        out.append(ch < 0x80 ? QChar(ch) : QChar(table[ch - 0x80]));
-    }
-    return out;
+    return themed(color, kRoleStroke);
 }
 
 CDC::CDC()
@@ -357,7 +348,7 @@ CBrush* CDC::SelectObject(CBrush* brush)
         if (!brush || brush->m_null)
             m_painter->setBrush(Qt::NoBrush);
         else
-            m_painter->setBrush(QBrush(themed(brush->m_color, kRoleFill)));
+            m_painter->setBrush(QBrush(themed(brush->m_color, kRoleFill, m_printing)));
     }
     return old;
 }
@@ -417,11 +408,14 @@ void CDC::applyPen()
     if (!m_painter)
         return;
     if (!m_pen) {
-        m_painter->setPen(QPen(themed(RGB(0, 0, 0), kRoleStroke)));
+        m_painter->setPen(QPen(themed(RGB(0, 0, 0), kRoleStroke, m_printing)));
         return;
     }
-    QPen pen(themed(m_pen->m_color, kRoleStroke));
+    QPen pen(themed(m_pen->m_color, kRoleStroke, m_printing));
     pen.setStyle(toPenStyle(m_pen->m_style));
+    // Сетка — чёрный пунктир; на светлом фоне в полную силу она забивает кривые.
+    if (tmcskin::light() && !m_printing && pen.style() != Qt::SolidLine && m_pen->m_color == RGB(0, 0, 0))
+        pen.setColor(tmcskin::color(0x34506b));
     // Толщина пера в GDI задана в логических единицах; 0 означает «тонкая линия
     // в один пиксель». Переводим в пиксели тем же масштабом, что и координаты.
     double w = m_pen->m_width * std::fabs(scaleX());
@@ -505,7 +499,7 @@ void CDC::FillSolidRect(int x, int y, int cx, int cy, COLORREF color)
         return;
     QRect rc(QPoint(int(deviceX(x)), int(deviceY(y))),
              QPoint(int(deviceX(x + cx)), int(deviceY(y + cy))));
-    m_painter->fillRect(rc.normalized(), themed(color, kRoleFill));
+    m_painter->fillRect(rc.normalized(), themed(color, kRoleFill, m_printing));
 }
 
 
@@ -541,7 +535,7 @@ BOOL CDC::TextOut(int x, int y, const char* text, int len)
         return TRUE;
     }
     applyFont();
-    const QString s = fromCp1251(text, len);
+    const QString s = fromProgram(text, len);
     // Числа (деления осей, значения) — моноширинным шрифтом проекта, как в
     // версии для Android; размер тот же.
     if (looksNumeric(s.trimmed())) {
@@ -560,9 +554,9 @@ BOOL CDC::TextOut(int x, int y, const char* text, int len)
     const int baseline = dy + fm.ascent();
     if (m_bkMode == OPAQUE) {
         QRect back(dx, dy, fm.horizontalAdvance(s), fm.height());
-        m_painter->fillRect(back, themed(m_bkColor, kRoleFill));
+        m_painter->fillRect(back, themed(m_bkColor, kRoleFill, m_printing));
     }
-    m_painter->setPen(QPen(themed(m_textColor, kRoleText)));
+    m_painter->setPen(QPen(themed(m_textColor, kRoleText, m_printing)));
     m_painter->drawText(dx, baseline, s);
     applyPen();
     return TRUE;
@@ -574,6 +568,22 @@ BOOL CDC::TextOut(int x, int y, const CString& text)
 }
 
 
+
+CSize CDC::GetTextExtent(const char* text, int len) const
+{
+    if (!text || !m_painter)
+        return CSize(0, 0);
+    // Шрифт в QPainter уже поставлен последним TextOut; мерить нужно им же.
+    const QFontMetrics fm(m_painter->font(), m_painter->device());
+    const double sx = scaleX() != 0.0 ? std::fabs(scaleX()) : 1.0;
+    const double sy = scaleY() != 0.0 ? std::fabs(scaleY()) : 1.0;
+    return CSize(int(std::ceil(fm.horizontalAdvance(fromProgram(text, len)) / sx)), int(std::ceil(fm.height() / sy)));
+}
+
+CSize CDC::GetTextExtent(const CString& text) const
+{
+    return GetTextExtent(text.GetString(), -1);
+}
 
 BOOL CDC::GetTextMetrics(TEXTMETRIC* tm) const
 {
@@ -597,6 +607,13 @@ COLORREF CDC::SetTextColor(COLORREF color)
 {
     COLORREF old = m_textColor;
     m_textColor = color;
+    return old;
+}
+
+int CDC::SetBkMode(int mode)
+{
+    const int old = m_bkMode;
+    m_bkMode = mode;
     return old;
 }
 

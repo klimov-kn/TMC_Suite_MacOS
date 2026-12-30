@@ -15,6 +15,7 @@
 /// открытие задания, цикл событий, код возврата 0/1/2/3.
 /// @see https://www.tamic.ru/docs/code/kernel-shell.html#startup
 #include "tmccompute.h"
+#include "programtext.h"
 #include <QFileInfo>
 #include <QApplication>
 #include <QEvent>
@@ -40,6 +41,10 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 
+#include "kernellink.h"
+#include "viewerpath.h"
+#include <QTimer>
+
 // Программы просмотра по умолчанию — программы пакета, как их прописывал
 // установщик MFC-версии (installer/TMC_Suite.iss: ExternViewerName -> TMCROS,
 // ExternFieldViewerName -> FieldView, ExternSmatrixViewerName -> TMCGROUT,
@@ -48,9 +53,9 @@
 // склеивает папку задания с именем без разделителя («…\taskTMCGROUT.EXE»), и
 // кнопки просмотра не открывают ничего (L-3, Т-18).
 //
-// Запись не трогается, если в ней указана существующая программа (человек выбрал
-// свою в Config -> Viewer). Заменяются пустые, «winword.exe»/«notepad.exe» и пути
-// к несуществующим файлам. Имена ключей — из PlanRT_HDoc.h (раздел
+// Запись не трогается, если в ней указана существующая чужая программа (человек выбрал
+// свою в Config -> Viewer). Заменяются пустые, «winword.exe»/«notepad.exe», пути
+// к несуществующим файлам и та же программа пакета из другой папки (viewerpath.h). Имена ключей — из PlanRT_HDoc.h (раздел
 // PLANRT_H_RAZDEL_INI общий для H и X).
 /// @brief Записывает в настройки программы пакета вместо негодных значений просмотрщиков и редактора.
 ///
@@ -161,7 +166,6 @@ int main(int argc, char *argv[])
     CWinApp::SetAppName(TmcPlanRtApp().appName);
     theme::setProgram(QString::fromLatin1(TmcPlanRtApp().appName).toLower());   // planarrt_h / planarrt_x
     theme::apply();
-    seedViewerDefaults();
 
     // Ставится до создания окна: событие открытия файла из Finder приходит
     // сразу после запуска, иногда раньше, чем окно готово.
@@ -173,6 +177,14 @@ int main(int argc, char *argv[])
     QStringList tail = QApplication::arguments();
     if (!tail.isEmpty())
         tail.removeFirst();
+    // `--run` (21.12.2026): открыть задание и сразу считать, окно не закрывать — так ядро
+    // запускает кнопка «Рассчитать в ядре» TPL Designer. Ключ разбирается здесь, а не в
+    // Set_CommandLine_Flags: расчётный код его не знает и знать не должен.
+    const bool runOnOpen = tail.removeAll(QString::fromLatin1(kernellink::kRunOption)) > 0;
+    int onlyStep = 0;
+    for (int i = int(tail.size()) - 1; i >= 0; --i)
+        if (tail[i].startsWith(QLatin1String(kernellink::kStepOption)))
+            onlyStep = tail.takeAt(i).mid(int(qstrlen(kernellink::kStepOption))).toInt();
     // Расчёт на видеокарте по настройке «Config -> Compute (GPU)»: ставит или
     // снимает TMC_GPU до первого расчёта (ключи /GPU и /CPU главнее настройки).
     tmcApplyComputeSettings(tail);
@@ -187,6 +199,8 @@ int main(int argc, char *argv[])
     QByteArray cmdLine = quoted.join(QLatin1Char(' ')).toLocal8Bit();
     cmdLine.append('\0');
     Set_CommandLine_Flags(cmdLine.data());
+    if (!IsAutoRun())   // пакетному расчёту просмотрщики не нужны, и настройки человека он не меняет
+        seedViewerDefaults();
 
     MainWindow window;
     window.show();
@@ -239,6 +253,10 @@ int main(int argc, char *argv[])
     }
     if (!taskFile.isEmpty()) {
         window.openDocument(taskFile);
+        if (onlyStep > 0 && !IsAutoRun())
+            QTimer::singleShot(0, &window, [&window, onlyStep] { window.runStepWithFields(onlyStep); });
+        else if (runOnOpen && !IsAutoRun())
+            QTimer::singleShot(0, &window, [&window] { window.runActiveDocument(); });
     } else if (!IsAutoRun()) {
         // Даём системе доставить событие открытия файла из Finder, прежде чем
         // решать про список недавних.

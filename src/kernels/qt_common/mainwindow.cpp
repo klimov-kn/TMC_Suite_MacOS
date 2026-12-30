@@ -15,8 +15,11 @@
 #include <QStandardPaths>
 #include "aboutbox.h"
 #include "mainwindow.h"
+#include "taskreport.h"
+#include "filedrop.h"
 
 #include <QApplication>
+#include <algorithm>
 #include <QCloseEvent>
 #include <QDialog>
 #include <QDir>
@@ -30,6 +33,8 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QRegularExpression>
+#include <QScrollBar>
 #include <QStatusBar>
 #include <QThread>
 #include <QTimer>
@@ -49,6 +54,7 @@
 #include "i18n/tmci18n.h"
 #include "mousewatchdog.h"
 #include "windowplacement.h"
+#include "kernellink.h"
 /// Подмена базового класса вида снова включена (см. `planrt_prelude.h`): её ждут заголовки ядра.
 #define CScrollView TmcPlanRtScrollView
 
@@ -428,6 +434,11 @@ MainWindow::MainWindow(QWidget *parent)
 
     m_mdi = new QMdiArea(this);
     m_mdi->setViewMode(QMdiArea::SubWindowView);
+    m_mdi->setBackground(theme::bg());
+    connect(tmcskin::notifier(), &tmcskin::Notifier::changed, this, [this] { m_mdi->setBackground(theme::bg()); });
+    // Ядро в области документа ничего не рисует, только фон: высоту и ширину окна она не ограничивает,
+    // его можно сжать до меню, кнопок и строки состояния.
+    m_mdi->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     setCentralWidget(m_mdi);
     connect(m_mdi, &QMdiArea::subWindowActivated, this, &MainWindow::onSubWindowActivated);
 
@@ -463,6 +474,13 @@ MainWindow::MainWindow(QWidget *parent)
     // программа может перестать отвечать после перетаскивания.
     tmcui::installMouseGrabWatchdog(this);
     updateCommandStates();
+
+    // Задание открывается и перетаскиванием в окно.
+    filedrop::Options drop;
+    drop.suffixes = {QStringLiteral("tpl")};
+    drop.open = [this](const QStringList &files) { openDocument(files.first()); };
+    drop.hint = [](const QStringList &) { return tmci18n::tr("Отпустите — ядро откроет задание", "Drop to open the task in the kernel"); };
+    filedrop::install(this, drop);
 }
 
 MainWindow::~MainWindow()
@@ -576,6 +594,7 @@ void MainWindow::createMenus()
         connect(compute, &QAction::triggered, this, &MainWindow::onComputeSettings);
         config->addAction(compute);
         tmci18n::addLanguageMenu(config);   // язык интерфейса (новое)
+        tmcskin::addThemeMenu(config);
         config->addSeparator();
     }
     config->addAction(makeAction(ID_CONFIG_EDITOR, QStringLiteral("&Editor")));
@@ -663,12 +682,15 @@ void MainWindow::createStatusBar()
     // Три панели, как в CMainFrame::indicators Windows-версии:
     //   0 — ход счёта (PutTrace), 1 — статистика (PutStatistics),
     //   2 — что выводится (PutSinchronizFlag).
-    m_statusTrace = new QLabel(QStringLiteral("Ready"), this);
+    m_statusTrace = new ProblemLabel(QStringLiteral("Ready"), this);
+    m_statusTrace->setObjectName(QStringLiteral("tmcStatusTrace"));
+    connect(m_statusTrace, &ProblemLabel::clicked, this, &MainWindow::showProblems);
     m_statusStat  = new QLabel(QString(), this);
     m_statusFlags = new QLabel(QString(), this);
 
-    // Ход расчёта, как в версии для Android: этап и тонкая полоса с процентами.
-    m_progressStage = new QLabel(this);
+    // Ход расчёта, как в Android-версии: этап и тонкая полоса с процентами.
+    m_progressStage = new ProblemLabel(QString(), this);
+    connect(m_progressStage, &ProblemLabel::clicked, this, &MainWindow::showProblems);
     m_progressStage->setObjectName(QStringLiteral("tmcProgressStage"));
     m_progress = new QProgressBar(this);
     m_progress->setObjectName(QStringLiteral("tmcProgress"));
@@ -681,7 +703,7 @@ void MainWindow::createStatusBar()
     // чтобы и смена текста («Подготовка: препроцессор» -> «Шаг 2 из 3 ·
     // Расчёт 45%») не сдвигала остальное.
     m_progressStage->setFixedWidth(m_progressStage->fontMetrics().horizontalAdvance(
-        QStringLiteral("Шаг 10 из 10 · Подготовка: препроцессор")) + 16);
+        QStringLiteral("Шаг 10 из 10 · Расчёт 100% · ждёт FieldView")) + 16);
     m_progressStage->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_progressStage->setVisible(false);
     m_progress->setVisible(false);
@@ -714,14 +736,127 @@ void MainWindow::createStatusBar()
 
 void MainWindow::setStatusPane(int pane, const QString &text)
 {
+    if (pane == 0 && text.startsWith(QLatin1String(kTaskErrorsMark))) {
+        takeTaskErrors();
+        return;
+    }
+    if (pane == 0)
+        m_quiet.start();
     updateProgressFromStatus(pane, text);   // разбор — по исходному английскому тексту ядра
     const QString shown = tmci18n::translate(text);
     switch (pane) {
-    case 0:  m_statusTrace->setText(shown); break;
+    case 0:
+        m_statusTrace->setText(shown);
+        m_statusTrace->setProblem(noteProblem(text));   // ошибка нажимается и открывает окно
+        break;
     case 1:  m_statusStat->setText(shown);  break;
     default: m_statusFlags->setText(shown); break;
     }
 
+}
+
+errorhelp::Kind MainWindow::noteProblem(const QString &text)
+{
+    // Номер шага предупреждения ядро не пишет: он известен по «Start step n» … «Finish step n».
+    static const QRegularExpression edge(QStringLiteral("^(Start|Finish) step (\\d+)"));
+    const QRegularExpressionMatch em = edge.match(text);
+    if (em.hasMatch())
+        m_traceStep = em.captured(1) == QLatin1String("Start") ? em.captured(2).toInt() : 0;
+
+    errorhelp::Message m = errorhelp::parse(text);
+    m_shownProblem = -1;
+    if (m.kind == errorhelp::Kind::None)
+        return m.kind;
+    if (m.step == 0)
+        m.step = m_traceStep;
+    if (m.text.startsWith(QLatin1String("Calculated ")) && m.text.contains(QLatin1String("skipped because"))) {
+        m_skipped = text;               // итог: сами ошибки уже в списке
+        if (!m_problems.isEmpty()) {
+            m_shownProblem = 0;
+            return m.kind;
+        }
+    }
+    if (m_taskErrors && m.kind == errorhelp::Kind::Error && m.step > 0)
+        for (int i = 0; i < m_problems.size(); ++i)
+            if (m_problems[i].message.step == m.step) {     // следствие ошибки задания, которая уже в списке
+                m_shownProblem = i;
+                return m.kind;
+            }
+    for (int i = 0; i < m_problems.size(); ++i) {
+        // Одну ошибку ядро пишет несколько раз: сразу, в итоге шага («Error at step n …: …») и в
+        // итоге расчёта («Calculated with errors … First: …»). В списке она одна.
+        const errorhelp::Message &old = m_problems[i].message;
+        if ((m.step == 0 || m.step == old.step) && (m.text.endsWith(old.text) || old.text.endsWith(m.text))) {
+            m_shownProblem = i;
+            return m.kind;
+        }
+    }
+    TmcPlanRtWindow *d = activeDocument();
+    m_shownProblem = m_problems.size();
+    m_problems << KernelProblem{ m, d ? QString::fromLocal8Bit(d->doc->GetPathName()) : QString() };
+    return m.kind;
+}
+
+void MainWindow::takeTaskErrors()
+{
+    const QVector<errorhelp::Found> found = TmcTaskErrors();
+    if (found.isEmpty())
+        return;
+    TmcPlanRtWindow *d = activeDocument();
+    const QString task = d ? QString::fromLocal8Bit(d->doc->GetPathName()) : QString();
+    m_problems.clear();
+    for (const errorhelp::Found &f : found)
+        m_problems << KernelProblem{ f.message, task, f.place, true };
+    m_taskErrors = true;
+    m_shownProblem = 0;
+    m_quiet.start();
+    m_statusTrace->setText(found.size() > 1
+        ? tmci18n::tr("Ошибок в задании: %1. Щёлкните, чтобы увидеть список.", "Errors in the task: %1. Click to see the list.").arg(found.size())
+        : tmci18n::translate(found.first().message.text));
+    m_statusTrace->setProblem(errorhelp::Kind::Error);
+}
+
+void MainWindow::showProblems()
+{
+    if (m_problems.isEmpty())
+        return;
+    if (!m_errorDialog) {
+        m_errorDialog = new ErrorDialog(this);
+        m_errorDialog->setAttribute(Qt::WA_DeleteOnClose);
+    }
+    int current = m_shownProblem;
+    for (int i = 0; current < 0 && i < m_problems.size(); ++i)
+        if (m_problems[i].message.kind == errorhelp::Kind::Error)
+            current = i;
+    m_errorDialog->setProblems(m_problems, qMax(0, current));
+    m_errorDialog->show();
+    m_errorDialog->raise();
+    m_errorDialog->activateWindow();
+}
+
+void MainWindow::restoreProblem(TmcPlanRtWindow *d)
+{
+    if (m_shownProblem >= 0)
+        return;
+    if (!m_skipped.isEmpty()) {
+        setStatusPane(0, m_skipped);
+        return;
+    }
+    if (m_taskErrors) {
+        takeTaskErrors();
+        return;
+    }
+    const auto isError = [](const KernelProblem &p) { return p.message.kind == errorhelp::Kind::Error; };
+    auto it = std::find_if(m_problems.cbegin(), m_problems.cend(), isError);
+    if (it != m_problems.cend()) {
+        const errorhelp::Message m = it->message;
+        setStatusPane(0, m.step > 0 ? QStringLiteral("Step:%1;%2").arg(m.step).arg(m.text) : m.text);
+    } else if (m_problems.isEmpty() && GetRunExitCode() == TMC_EXIT_TPL_ERROR) {
+        // Ошибку задания, найденную до первого шага, ядро пишет только в консоль.
+        const QString text = QString::fromLocal8Bit((LPCTSTR)d->doc->GetRectNode().GetErrorMessage());
+        const QString status = QStringLiteral("Step:%1;%2").arg(d->doc->GetnStep()).arg(text);
+        setStatusPane(0, errorhelp::parse(status).kind == errorhelp::Kind::None ? QStringLiteral("Error: no #STEP to calculate") : status);
+    }
 }
 
 void MainWindow::closeFromKernel()
@@ -859,7 +994,17 @@ bool MainWindow::launchTplDesigner(const QString &task)
     if (exe.isEmpty())
         return false;
     // TPL Designer читает задание из командной строки: `TplDesigner задание.tpl`.
-    const QStringList args = task.isEmpty() ? QStringList() : QStringList(task);
+    QStringList args = task.isEmpty() ? QStringList() : QStringList(task);
+    // Канал обратно в это ядро: кнопка «Рассчитать в ядре» TPL Designer пришлёт по нему
+    // сохранённое задание, и считать его будет это окно, а не новое ядро (21.12.2026).
+    const QByteArray kernelName(TmcPlanRtApp().appName);
+    const char kernel = kernelName.endsWith('X') ? 'X' : 'H';
+    if (!m_link)
+        m_link = new kernellink::Server(kernel, [this](const QString &p) { return runFromDesigner(p); }, this);
+    const QString link = m_link->name();
+    if (!link.isEmpty())
+        args << QString::fromLatin1(kernellink::kLinkOption) << link
+             << QString::fromLatin1(kernellink::kKernelOption) << QString(QChar::fromLatin1(kernel));
     // Программу из пакета «.app» запускаем через open -n -a (как соседние
     // программы): запущенная напрямую, она не регистрируется в
     // системе и может остаться без полосы меню. Каталог задания ей не
@@ -870,7 +1015,7 @@ bool MainWindow::launchTplDesigner(const QString &task)
         QStringList openArgs;
         openArgs << QStringLiteral("-n") << QStringLiteral("-a") << exe.left(app + 4);
         if (!args.isEmpty())
-            openArgs << QStringLiteral("--args") << QFileInfo(task).absoluteFilePath();
+            openArgs << QStringLiteral("--args") << args;
         ok = QProcess::startDetached(QStringLiteral("/usr/bin/open"), openArgs);
     } else {
         ok = QProcess::startDetached(exe, args, QFileInfo(exe).absolutePath());
@@ -880,6 +1025,52 @@ bool MainWindow::launchTplDesigner(const QString &task)
                              tmci18n::tr("Не удалось запустить TPL Designer:\n%1", "Cannot start TPL Designer:\n%1").arg(QDir::toNativeSeparators(exe)));
     updateViewerIndicators();
     return ok;
+}
+
+QString MainWindow::runFromDesigner(const QString &path)
+{
+    const QString abs = QFileInfo(path).absoluteFilePath();
+    if (!QFileInfo(abs).isFile())
+        return QStringLiteral("ERROR file not found: ") + QDir::toNativeSeparators(abs);
+    for (TmcPlanRtWindow *d : m_documents) {
+        if (d->doc->IsRun())
+            return QStringLiteral("BUSY");
+    }
+    // То же задание уже открыто: в окне прежний текст, а файл TPL Designer перезаписал.
+    for (TmcPlanRtWindow *d : m_documents) {
+        if (d->sub && d->sub->isVisible()
+            && QFileInfo(QString::fromLocal8Bit(d->doc->GetPathName())) == QFileInfo(abs))
+            d->sub->close();
+    }
+    const int before = int(m_documents.size());
+    openDocument(abs);
+    if (int(m_documents.size()) == before)
+        return QStringLiteral("ERROR the kernel could not open the task");
+    m_mdi->setActiveSubWindow(m_documents.last()->sub);
+    // Расчёт — после возврата в цикл событий: окно задания уже показано и прочитано.
+    QTimer::singleShot(0, this, [this] { runActiveDocument(); });
+    if (isMinimized())
+        showNormal();
+    raise();
+    activateWindow();
+    return QStringLiteral("OK");
+}
+
+void MainWindow::runActiveDocument()
+{
+    if (activeDocument())
+        dispatch(ID_RUN_RUN);
+}
+
+void MainWindow::runStepWithFields(int step)
+{
+    for (int k = 1; k < step && activeDocument(); ++k)
+        dispatch(ID_RUN_SKIPSTEP);
+    if (TmcPlanRtWindow *d = activeDocument()) {
+        d->doc->SetOutFieldOutFlag(TRUE);
+        d->doc->SetOutSinchrFieldOutFlag(TRUE);
+        dispatch(ID_RUN_STARTSTEP);
+    }
 }
 
 void MainWindow::onComputeSettings()
@@ -899,6 +1090,25 @@ void MainWindow::updateViewerIndicators()
         { ID_CONFIG_SMATRIX,          "ID_CONFIG_SMATRIX",          "tmcgrout" },
         { ID_VIEW_DIRECTIONALPATTERN, "ID_VIEW_DIRECTIONALPATTERN", "tmc_dn" },
     };
+    // Кнопка «Запуск» во время счёта: кружок горит, хотя сама кнопка недоступна.
+    if (QAction *run = m_actions.value(ID_RUN_RUN, nullptr)) {
+        TmcPlanRtWindow *d = activeDocument();
+        const bool on = d && d->doc->IsRun();
+        if (run->property("tmcIndicator").toBool() != on) {
+            QIcon icon = theme::commandIconState(QStringLiteral("ID_RUN_RUN"), on);
+            if (!icon.isNull()) {
+                if (on) {       // значок из SVG в недоступной кнопке всегда серый, из готовых картинок — нет
+                    QIcon lit;
+                    for (int px : {24, 32, 48, 64})
+                        for (QIcon::Mode m : {QIcon::Normal, QIcon::Disabled})
+                            lit.addPixmap(icon.pixmap(px), m);
+                    icon = lit;
+                }
+                run->setIcon(icon);
+                run->setProperty("tmcIndicator", on);
+            }
+        }
+    }
     for (const auto &v : kViewers) {
         QAction *a = m_actions.value(v.id, nullptr);
         if (!a || a->isCheckable())
@@ -932,12 +1142,14 @@ void MainWindow::updateProgressFromStatus(int pane, const QString &text)
             m_progressT = 0;
             m_progressStep = docStep;
             m_progressPhase = PhaseGrid;
+            followField();
         } else if (text.startsWith(QLatin1String("nT:"))) {
             const int t = text.mid(3).section(QLatin1Char(';'), 0, 0).section(QLatin1Char('('), 0, 0).toInt();
             if (m_progressStep == 0 || t < m_progressT)
                 m_progressStep = docStep;   // такты пошли сначала — «nTmax» пропущен
             m_progressT = t;
             m_progressPhase = PhaseCalculation;
+            m_waitsViewer = false;
         } else if (text.startsWith(QLatin1String("nX:")) || text.startsWith(QLatin1String("nNumNode"))) {
             m_progressPhase = PhaseBlocks;
         }
@@ -946,8 +1158,22 @@ void MainWindow::updateProgressFromStatus(int pane, const QString &text)
             m_progressPhase = PhasePreprocessor;
         else if (text.startsWith(QLatin1String("Read"), Qt::CaseInsensitive))
             m_progressPhase = PhaseReading;
+        else if (text.startsWith(QLatin1String("Waiting for FieldView")))
+            m_waitsViewer = true;
     }
     refreshProgress();
+}
+
+void MainWindow::followField()
+{
+    TmcPlanRtWindow *d = activeDocument();
+    CTmcRTH_IndanOutput *out = d ? d->doc->GetOutput() : nullptr;
+    if (!out || !out->bOutField)
+        return;
+    const QString field = QFileInfo(QString::fromLocal8Bit((LPCSTR)out->csFileNameField)).absoluteFilePath();
+    if (!m_shownField.isEmpty() && m_shownField != field)
+        kernellink::showNextField(m_shownField, field);
+    m_shownField = field;
 }
 
 void MainWindow::prepareProgress(UINT commandId)
@@ -960,6 +1186,14 @@ void MainWindow::prepareProgress(UINT commandId)
     TmcPlanRtWindow *d = activeDocument();
     if (!d || d->doc->IsRun())
         return;
+    m_taskErrors = false;
+    m_skipped.clear();
+    m_problems.clear();             // список сообщений — свой у каждого расчёта
+    m_shownProblem = -1;
+    m_traceStep = 0;
+    m_checkAfterRun = true;         // ошибка задания может закончить расчёт раньше первой проверки
+    m_quiet.start();
+    m_statusTrace->setProblem(errorhelp::Kind::None);
     const int first = qMax(1, d->doc->GetnStep());
     int last = first;
     if (commandId == ID_RUN_RUN) {
@@ -970,6 +1204,7 @@ void MainWindow::prepareProgress(UINT commandId)
     m_progressFirstStep = first;
     m_progressLastStep = last;
     m_progressPhase = PhaseNone;
+    m_waitsViewer = false;
     m_progressT = 0;
     m_progressTMax = 0;
     m_progressStep = 0;
@@ -982,19 +1217,34 @@ void MainWindow::refreshProgress()
         return;
     TmcPlanRtWindow *d = activeDocument();
     const bool running = d && d->doc->IsRun();
+    if (running) {
+        m_checkAfterRun = true;
+        m_quiet.start();
+    } else if (m_checkAfterRun && d && m_quiet.elapsed() >= 300) {  // служебные сообщения конца расчёта уже пришли
+        m_checkAfterRun = false;    // до вызова: он снова приходит сюда через setStatusPane
+        restoreProblem(d);
+    }
+    if (running || !m_progress->isVisible())
+        m_progressStage->setProblem(errorhelp::Kind::None);
     if (!running) {
-        if (m_progress->isVisible() && m_progressDone >= 99) {
+        if (m_progress->isVisible() && (m_progressDone >= 99 || !m_skipped.isEmpty())) {
             // Д-1: свип с ошибками досчитывается до конца (нули в .s, код 2) — метка
             // это показывает, иначе зелёное «Готово» скрывало бы ошибки.
             // Итог расчёта: код 2 — «с ошибками»; есть предупреждение W01 — «есть предупреждения».
-            if (GetRunExitCode() == TMC_EXIT_CALC_ERROR) {
+            if (!m_skipped.isEmpty()) {
+                m_progressStage->setText(tmci18n::tr("Готово, часть шагов пропущена", "Done, some steps skipped"));
+                m_progressStage->setProperty("state", QStringLiteral("err"));
+                m_progressStage->setProblem(errorhelp::Kind::Error);
+            } else if (GetRunExitCode() == TMC_EXIT_CALC_ERROR) {
                 m_progressStage->setText(tmci18n::tr("Готово с ошибками", "Done with errors"));
                 m_progressStage->setProperty("state", QStringLiteral("err"));
+                m_progressStage->setProblem(m_problems.isEmpty() ? errorhelp::Kind::None : errorhelp::Kind::Error);
             } else if (GetRunWarning()[0] != '\0') {
                 // Предупреждение расчёта (незатухший отклик, ε + плазма в узле) — текст
                 // ядро повторило в строке состояния в конце «Запуска».
                 m_progressStage->setText(tmci18n::tr("Готово, есть предупреждения", "Done, with warnings"));
                 m_progressStage->setProperty("state", QStringLiteral("warn"));
+                m_progressStage->setProblem(m_problems.isEmpty() ? errorhelp::Kind::None : errorhelp::Kind::Warning);
             } else {
                 m_progressStage->setText(tmci18n::tr("Готово", "Done"));
                 m_progressStage->setProperty("state", QStringLiteral("ok"));
@@ -1033,7 +1283,8 @@ void MainWindow::refreshProgress()
         m_progress->setVisible(true);
         m_progress->setRange(0, 100);
         m_progress->setValue(m_progressDone);
-        m_progressStage->setText(step + tmci18n::tr("Расчёт %1%", "Calculation %1%").arg(m_progressDone));
+        m_progressStage->setText(step + tmci18n::tr("Расчёт %1%", "Calculation %1%").arg(m_progressDone)
+                                 + (m_waitsViewer ? tmci18n::tr(" · ждёт FieldView", " · waits for FieldView") : QString()));
         return;
     }
 
@@ -1074,6 +1325,10 @@ void MainWindow::openDocument(const QString &pathArg)
     // файлового менеджера текущей может оказаться папка без права записи.
     QDir::setCurrent(QFileInfo(path).absolutePath());
 
+    m_taskErrors = false;
+    m_skipped.clear();
+    m_problems.clear();
+    m_shownProblem = -1;
     TmcPlanRtWindow *d = new TmcPlanRtWindow;
     d->doc = CPlanRT_HDoc::TmcCreate();
     d->doc->SetPathName(path.toLocal8Bit().constData());
@@ -1084,6 +1339,9 @@ void MainWindow::openDocument(const QString &pathArg)
 
     d->widget = new MfcViewWidget(this);
     d->widget->setView(d->view);
+    // Прокручивать нечего: вид ядра — сплошной фон.
+    d->widget->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    d->widget->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     connect(d->widget, &MfcViewWidget::statusTextChanged, this, &MainWindow::setStatusPane);
 
     d->sub = m_mdi->addSubWindow(d->widget);
@@ -1122,6 +1380,8 @@ void MainWindow::openDocument(const QString &pathArg)
     if (IsAutoRun())
         prepareProgress(ID_RUN_RUN);
     d->widget->initialUpdate();
+    d->widget->horizontalScrollBar()->setRange(0, 0);   // иначе колесо мыши сдвигало бы невидимый лист
+    d->widget->verticalScrollBar()->setRange(0, 0);
 
     updateCommandStates();
 }

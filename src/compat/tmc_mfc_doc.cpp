@@ -221,6 +221,11 @@ int CompareFileTime(const FILETIME* a, const FILETIME* b)
 // описатель только чтобы спросить время записи и сразу закрыть. Поэтому в
 // описателе лежит само время, снятое через stat().
 
+#ifdef __APPLE__
+#define TMC_MTIME_NSEC(st) ((st).st_mtimespec.tv_nsec)
+#else
+#define TMC_MTIME_NSEC(st) ((st).st_mtim.tv_nsec)      // проверка расчётного кода под Linux
+#endif
 namespace {
 struct FileTimeHandle
 {
@@ -241,7 +246,8 @@ HANDLE CreateFile(const char* fileName, DWORD /*access*/, DWORD /*shareMode*/,
     struct stat st;
     if (fileName && ::stat(fileName, &st) == 0) {
         unsigned long long t =
-            static_cast<unsigned long long>(st.st_mtime) * 10000000ULL + EPOCH_DIFF_100NS;
+            static_cast<unsigned long long>(st.st_mtime) * 10000000ULL + EPOCH_DIFF_100NS
+            + static_cast<unsigned long long>(TMC_MTIME_NSEC(st)) / 100;     // доли секунды: ядро может дописать файл в ту же секунду
         h->write.dwLowDateTime  = static_cast<DWORD>(t & 0xffffffffULL);
         h->write.dwHighDateTime = static_cast<DWORD>(t >> 32);
         h->valid = true;

@@ -33,6 +33,7 @@
 
 #include <TmcLibError.h>
 #include <FieldIntegrated.h>
+#include <TmcSensor.h>
 
 class CTmcRTH_BlockList;	// D-1
 
@@ -59,6 +60,8 @@ public:
 	/// @param[in] cOut источник
 	/// @return `*this`.
 	CTmcRTH_IndanOutput& operator=( CTmcRTH_IndanOutput& cOut );
+	/// Датчики шага: строки `SENSOR`, `SENSOR_ARC`, `SENSOR_LINE`.
+	std::vector<CTmcSensorSpec> vSensor;
 	/// Начало окна сигналов для S-матрицы, с.
 	double dTmin;
 	/// Конец окна сигналов для S-матрицы, с; -1 — окно не задано (`SMATRIX имя; F;`),
@@ -115,6 +118,8 @@ public:
 	/// @note Флаги `bOutField1`, `bOutFieldU`, `bOutFieldSinchronization` и `bSoundEffect`
 	///       не сбрасываются — это переключатели интерфейса.
 	void DeleteData( void );
+	/// @brief Сбрасывает ошибку чтения, значения остаются: проверка задания читает следующую строку.
+	void ClearError( void ) { cError.Clear(); }
 	/// @brief Создаёт пустое описание вывода (звук включён).
 	CTmcRTH_IndanOutput();
 
@@ -147,14 +152,18 @@ public:
 	///
 	/// Число портов — число входов в списке блоков. При падающей волне из файла
 	/// (`[имя]` у входа) ничего не пишет: нули на плохих частотах ставит `CTmcWideband`.
-	/// @param[in] pcBl голова списка блоков шага
+	/// @param[in] nPort число входов (или список блоков шага `pcBl`, по которому они считаются)
 	/// @return 1 — нули записаны; 0 — писать не нужно (нет `SMATRIX`, нет входов,
 	///         многочастотный расчёт); -1 — файл `.s` записать не удалось.
+	int PutSmatrixZero( int nPort );
+	/// @overload
 	int PutSmatrixZero( CTmcRTH_BlockList *pcBl );	// D-1: zeros at the frequency of SMATRIX (1 - written, 0 - not needed, -1 - error)
 	/// Ошибка последнего `PutSmatrix` (пусто — ошибки нет).
 	CString csSMatrixError;		// A-21: oshibka poslednego PutSmatrix ("" - net oshibki)
 	/// Предупреждение последнего `PutSmatrix` (пусто — нет).
 	CString csSMatrixWarning;	// B-22: preduprezhdenie poslednego PutSmatrix ("" - net)
+	/// Файл `.s`, который записал последний `PutSmatrix`: `csFileNameSMatrix` или, если частот больше 99, `имя_1.s`.
+	CString csSMatrixWritten;	// AN-11
 	/// @brief Задаёт единицы частоты и времени задания для перевода значений секции в СИ.
 	/// @param[in] dFr  Гц в единице `FREQ_UNIT`
 	/// @param[in] dTim с в единице `TIME_UNIT`

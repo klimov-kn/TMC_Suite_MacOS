@@ -40,6 +40,7 @@
 #include <INDAN.H>
 
 #include "Prepr1.h"
+#include <TmcText.h>
 
 /// Образец начала директивы `#define` с пробелом (8 символов).
 static char  szDefine1[] = "#define ";
@@ -185,8 +186,8 @@ int def_include( BUFFER *buf )
 
       pszName = str + i;
       TmcFixSep( pszName );                      // #include inc\def.h of a task made in Windows
-      nPath = strlen( GetCurrentPath() );
-      nName = strlen( pszName );
+      nPath = TmcPathLength( GetCurrentPath() );
+      nName = TmcPathLength( pszName );
 
       if( nPath + 1 + nName > FILENAME_MAX  )     // T-2, T-7: the length is checked before the full name is built
         {
@@ -237,7 +238,8 @@ int def_include( BUFFER *buf )
 
       setbuf( in, FgetsBuff );
 
-      while( fgets( str1, BUF_STR_N_MAX, in) != NULL )
+      CTmcTextReader cReader( in );             /*  UTF-8 or the former CP1251*/
+      while( cReader.Gets( str1, BUF_STR_N_MAX ) != NULL )
        {
 		   DeleteComment(str1);
         /* comments skipping */

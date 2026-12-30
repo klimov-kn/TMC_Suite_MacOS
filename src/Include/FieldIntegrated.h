@@ -22,6 +22,8 @@
 #include <TmcLibError.h>
 #include <TmcRTH_IndanParam.h>
 
+#include <vector>
+
 
 /// @brief Интегратор поля на частоте F и построитель файла излучателей ДН.
 ///
@@ -50,6 +52,11 @@
 class CFieldIntegrated
 {
 public:
+	/// @brief Отодвигает контур от слоёв `ABSORBER_IDEAL`: внутри слоя поле затухает, диаграмма по нему неверна.
+	/// @param[in] n   отступ от левого, правого, нижнего и верхнего края сетки, узлов (10 — обычный контур)
+	/// @param[in] nX1, nY1  размер сетки
+	/// @param[in] dX, dY, d  узел (0, 0) и шаг сетки, м
+	void SetPatternMargin( const int n[4], int nX1, int nY1, double dX, double dY, double d );
 	/// @brief Копирует параметры шага и строит файл излучателей `.DAT` (см. приватную перегрузку).
 	/// @param[in] cParam1 параметры шага (единицы длины, времени и угла)
 	/// @see https://www.tamic.ru/docs/theory/radiation.html#pattern
@@ -124,6 +131,8 @@ public:
 	/// @brief Возвращает конец окна накопления.
 	/// @return Время, с.
 	double GetTmax( void );
+	/// Конец окна, как он записан в задании (до округления до целого числа периодов FREQ), с; 0 — не задан.
+	double dTmaxTask = 0.0;
 	/// @brief Задаёт частоту ДН.
 	/// @param[in] dF частота, Гц (> 0)
 	void SetFreq( double dF );
@@ -257,7 +266,7 @@ private:
 	/// @return `(int)((dDirPatYmax - dDirPatYmin)/Delta)`; 0 при ошибке.
 	int GetNumberOfEmittersAlongY( void );
 	/// @brief Возвращает число точек вдоль горизонтальной стороны контура.
-	/// @return `(int)((dDirPatXmax - dDirPatXmin)/Delta)`; 0 при ошибке.
+	/// @return `(dDirPatXmax - dDirPatXmin)/Delta`, округлённое до целого; 0 при ошибке.
 	int GetNumberOfEmittersAlongX( void );
 	/// @brief Создаёт файл `.DAT` и пишет заголовок: частоту (ГГц), число излучателей и «1.».
 	void MakeDirectionalPatternFileZagolovok( void );
@@ -379,7 +388,7 @@ public:
 	///
 	/// Список — числа через пробел в единицах задания; переводятся в Гц.
 	/// Пустой список — обычный расчёт на одной частоте F.
-	/// @param[in] csList    список частот (короче 2048 символов, иначе игнорируется целиком)
+	/// @param[in] csList    список частот (строка любой длины)
 	/// @param[in] dFreqUnit Гц в единице `FREQ_UNIT`
 	/// @warning Тоны сверх `TMC_DN_MAXFREQ` (99) отбрасываются без сообщения.
 	void   SetFreqList( CString csList, double dFreqUnit );
@@ -414,7 +423,39 @@ public:
 	///         или -1, если узел в полосы не входит.
 	/// @see https://www.tamic.ru/docs/code/lib-tmcindan.html#border-strips
 	TmcIdx BorderSlot( int ix, int iy );
+	/// @brief Узлы полос в порядке их хранения: номер узла сетки `iy*nX + ix`, -1 — место не занято.
+	///
+	/// По этому списку ядро читает с видеокарты только узлы контура, а не всю сетку.
+	/// @return Пустой список — полос нет или они накладываются друг на друга (контур уже 6 узлов).
+	const std::vector<TmcIdx>& GetBorderNodes( void ) { return vBorderNode; }
+	/// @brief Число потоков накопления и записи ДН.
+	/// @return Все логические процессоры, кроме 1 из каждых 8; переменная `TMC_DN_THREADS` задаёт число явно.
+	static int GetThreads( void );
 private:
+	/// @brief Готовит накопление порциями: список узлов полос и размер порции.
+	void   PrepareBorderBuffer( void );
+	/// @brief Запоминает поле узлов полос на текущем подтакте; полную порцию сразу накапливает.
+	/// @param[in] prUNode1    массив значений узлов ядра (шаг `nNodeStep`)
+	void   StoreBorder( _real *prUNode1 );
+	/// @brief Прибавляет накопленную порцию подтактов к квадратурам всех тонов (в нескольких потоках).
+	///
+	/// Порядок сложения для каждого узла и тона тот же, что при сложении на каждом подтакте:
+	/// результат совпадает бит в бит и от числа потоков не зависит.
+	void   FlushBorder( void );
+	/// @brief Пишет файлы `.DAT` всех тонов, каждый файл — в своём потоке.
+	/// @param[in] csBase имя файла без расширения
+	/// @param[in] nDig   число знаков частоты в имени
+	void   ExportAllTones( const CString &csBase, int nDig );
+	/// Узлы полос по местам хранения (см. `GetBorderNodes`).
+	std::vector<TmcIdx> vBorderNode;
+	/// Поле узлов полос за подтакты порции: подряд `nBorderSize` значений на подтакт.
+	std::vector<_real> vBufU;
+	/// Время подтактов порции, с.
+	std::vector<double> vBufTime;
+	/// Подтактов в полной порции.
+	int    nBufMax;
+	/// Открытый файл `.DAT`: пишется целиком за одно открытие.
+	FILE  *fpDat;
 	/// @brief Вычисляет прямоугольник полос (контур, расширенный на узел) и их размеры.
 	void   BorderGeometry( void );
 	/// TRUE — режим полос.

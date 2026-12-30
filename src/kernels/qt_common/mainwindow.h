@@ -20,6 +20,9 @@
 /// @see https://www.tamic.ru/docs/code/kernel-shell.html#main-window
 #pragma once
 
+#include "errordialog.h"
+#include <QElapsedTimer>
+#include <QPointer>
 #include <QMainWindow>
 #include <QMap>
 
@@ -32,6 +35,7 @@ class QProgressBar;
 class QMenu;
 class QTimer;
 class TmcRecentFiles;
+namespace kernellink { class Server; }
 QT_END_NAMESPACE
 
 class TmcRecentFiles;
@@ -90,6 +94,13 @@ public:
     /// (CPlanRT_HApp::InitInstance, kernels/planarrt_h/planrt_h.cpp:107).
     void openMostRecentDocument();
 
+    /// Начать расчёт активного задания — то же, что Run -> Run (ключ `--run` и задание от
+    /// TPL Designer). Окно после расчёта не закрывается.
+    /// @see https://www.tamic.ru/docs/code/kernel-shell.html#run-from-designer
+    void runActiveDocument();
+    /// Перейти к шагу `step` (с единицы) и посчитать только его; поля выводятся с синхронизацией (ключ `--step=N`).
+    void runStepWithFields(int step);
+
 public slots:
     /// Текст в панель строки состояния. Вызывается в том числе из расчётного
     /// потока — только через очередь событий (Qt::QueuedConnection).
@@ -138,6 +149,17 @@ private:
     void createToolBar();
     /// @brief Строит строку состояния: полоса хода и этап, панели 0–2, надпись CPU/GPU.
     void createStatusBar();
+    /// @brief Запоминает ошибку или предупреждение строки состояния в списке текущего расчёта.
+    /// @param[in] text исходный (английский) текст ядра.
+    /// @return Вид сообщения; Kind::None — обычный ход расчёта.
+    errorhelp::Kind noteProblem(const QString &text);
+    /// @brief Показывает окно «Ошибка» с сообщениями расчёта (щелчок по строке состояния).
+    void showProblems();
+    /// @brief Берёт список ошибок проверки задания и показывает их число в строке состояния.
+    void takeTaskErrors();
+    /// @brief Расчёт остановился: возвращает в строку состояния ошибку, которую затёрли служебные сообщения.
+    /// @param[in] d задание, расчёт которого закончился.
+    void restoreProblem(TmcPlanRtWindow *d);
 
     /// Список открытых окон в меню Window — его же вёл каркас MDI Windows.
     void rebuildWindowMenu();
@@ -185,6 +207,15 @@ private:
     /// @param[in] askIfMissing true — если не найден, спросить файл и запомнить выбор.
     /// @return Абсолютный путь программы; пусто — не найдена.
     QString tplDesignerPath(bool askIfMissing);
+    /// @brief Задание от TPL Designer, запущенного из этого ядра (кнопка «Рассчитать в ядре»).
+    ///
+    /// Идёт расчёт — `BUSY`: второе задание в том же ядре одновременно не считается. То же
+    /// задание уже открыто — его окно закрывается (TPL Designer файл перезаписал), задание
+    /// открывается заново и считается.
+    /// @param[in] path полный путь к `.tpl`.
+    /// @return Ответ по каналу: `OK`, `BUSY` или `ERROR <текст>`.
+    /// @see https://www.tamic.ru/docs/code/kernel-shell.html#run-from-designer
+    QString runFromDesigner(const QString &path);
 
     /// Ход расчёта для полосы в строке состояния: этап и проценты разбираются из
     /// тех же сообщений ядра, что идут в панели строки состояния.
@@ -213,7 +244,15 @@ private:
     /// Открытые задания; владеет окно.
     QList<TmcPlanRtWindow *>  m_documents;
     /// Панель 0 строки состояния: ход расчёта (`PutTrace`).
-    QLabel                   *m_statusTrace = nullptr;   // панель 0: ход счёта
+    QVector<KernelProblem>    m_problems;                // ошибки и предупреждения последнего расчёта
+    bool                      m_taskErrors = false;      // m_problems начинается с ошибок проверки задания
+    QString                   m_skipped;                 // итог «посчитано n из m шагов»: были пропущенные шаги
+    int                       m_shownProblem = -1;       // какое из них сейчас в строке состояния
+    QPointer<ErrorDialog>     m_errorDialog;             // окно «Ошибка»
+    int                       m_traceStep = 0;           // шаг, о котором сейчас пишет ядро; 0 — между шагами
+    bool                      m_checkAfterRun = false;   // после расчёта проверить, видна ли ошибка
+    QElapsedTimer             m_quiet;                   // время с последнего сообщения или такта расчёта
+    ProblemLabel             *m_statusTrace = nullptr;   // панель 0: ход счёта
     /// Панель 1: статистика такта (`PutStatistics`).
     QLabel                   *m_statusStat = nullptr;    // панель 1: статистика
     /// Панель 2: что выводится (`PutSinchronizFlag`).
@@ -222,10 +261,12 @@ private:
     CMainFrame               *m_frame = nullptr;         // рамка для кода из MFC-версии
     /// Таймер пересчёта команд, 200 мс.
     QTimer                   *m_uiTimer = nullptr;       // обновление меню, как в MFC
+    /// Канал для TPL Designer, запущенного из этого ядра; открывается при первом запуске.
+    kernellink::Server       *m_link = nullptr;
     /// Надпись «Расчёт: CPU» / «Расчёт: GPU — карта».
     QLabel                   *m_statusCompute = nullptr; // на чём считаем: CPU / GPU
     /// Подпись этапа и итога расчёта (свойство `state`: run, ok, warn, err).
-    QLabel                   *m_progressStage = nullptr; // этап расчёта
+    ProblemLabel             *m_progressStage = nullptr; // этап расчёта
     /// Полоса хода всего расчёта, 0–100 %.
     QProgressBar             *m_progress = nullptr;      // ход расчёта, %
     /// Число тактов текущего шага (из сообщения «nTmax N»).
@@ -242,6 +283,10 @@ private:
     enum ProgressPhase { PhaseNone, PhaseReading, PhasePreprocessor, PhaseBlocks, PhaseGrid, PhaseCalculation };
     /// Текущий этап по последнему сообщению ядра.
     ProgressPhase             m_progressPhase = PhaseNone;
+    bool                      m_waitsViewer = false;     // ядро ждёт, пока FieldView прочитает такт
+    QString                   m_shownField;               // файл поля прошлого шага
+    /// Начался шаг: если FieldView показывает поле прошлого шага, открыть в нём поле этого.
+    void followField();
     /// Первый шаг текущего запуска.
     int                       m_progressFirstStep = 1;   // с какого шага начат расчёт
     /// Последний шаг текущего запуска.

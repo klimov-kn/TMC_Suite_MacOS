@@ -60,6 +60,14 @@ target_include_directories(planarrt_x_core PUBLIC
 target_link_libraries(planarrt_x_core PUBLIC tmc_platform
     ${TMC_MATH_LIBS} planarrt_x_ttos tmc_compat)
 target_compile_options(planarrt_x_core PRIVATE ${PLANRT_PRELUDE})
+if(TMC_BUILD_GUI)
+  # Ошибки всего задания: места в исходных файлах и текст для окна и консоли (нужен Qt).
+  target_sources(planarrt_x_core PRIVATE
+      ${PLANRT_COMMON}/taskreport.cpp
+      ${PLANRT_COMMON}/errorhelp.cpp
+      ${PLANRT_COMMON}/errorhelp_table.cpp)
+  target_link_libraries(planarrt_x_core PUBLIC tpl_model tmc_i18n)
+endif()
 
 # --- Интерфейс на Qt ----------------------------------------------------------
 if(TMC_BUILD_GUI)
@@ -71,6 +79,7 @@ if(TMC_BUILD_GUI)
 
   add_library(planarrt_x_gui STATIC
       ${PLANRT_COMMON}/mainwindow.cpp
+      ${PLANRT_COMMON}/errordialog.cpp      # окно «Ошибка» по щелчку в строке состояния
       app_info.cpp
       dialogs/dialog_registry.cpp
       ${PLANARRT_X_DIALOG_UI}
@@ -78,7 +87,7 @@ if(TMC_BUILD_GUI)
   target_include_directories(planarrt_x_gui PUBLIC
       ${CMAKE_CURRENT_SOURCE_DIR} ${PLANRT_COMMON})
   target_link_libraries(planarrt_x_gui PUBLIC
-      planarrt_x_core tmc_gui_common tmc_compute Qt6::Widgets)
+      planarrt_x_core tmc_gui_common tmc_compute tmc_kernel_link tpl_model Qt6::Widgets)
   target_compile_options(planarrt_x_gui PRIVATE ${PLANRT_PRELUDE})
 
   add_executable(planarrt_x ${PLANRT_COMMON}/main.cpp)
