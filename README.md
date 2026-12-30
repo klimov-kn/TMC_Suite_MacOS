@@ -22,8 +22,8 @@ scattering matrices, radiation (directional) patterns, time-domain signals and e
 fields, and provides interactive viewers to explore the results.
 
 This repository is the **macOS edition**: **7 programs** and **6 libraries**, packaged as `.app`
-bundles. One image works on Apple Silicon and on Intel. Version 2.1 corresponds to the Windows edition
-5.1 and the Linux edition 2.1: the same windows, menus and toolbars, the same computational code. File
+bundles. One image works on Apple Silicon and on Intel. Version 2.2 corresponds to the Windows edition
+5.2 and the Linux edition 2.2: the same windows, menus and toolbars, the same computational code. File
 formats are compatible: a task calculated on Windows opens here, and a result calculated here opens on
 Windows.
 
@@ -66,7 +66,7 @@ other editions: the windows and the output are the same.
 
 ## Installation
 
-> **Release 2.1.0 has not been run on a real Mac yet.** It is built with a cross toolchain: the build,
+> **Release 2.2.0 has not been run on a real Mac yet.** It is built with a cross toolchain: the build,
 > the bundles, the signature and the image are checked, the programs are not. See [Issues](../../issues).
 
 Both files are in [Releases](../../releases). macOS 13 Ventura or newer, Apple Silicon or Intel, about
@@ -75,8 +75,8 @@ Russian and English. Qt 6 and OpenCASCADE are inside the bundles, nothing else h
 
 | File | Purpose |
 |---|---|
-| `TMC_Suite-2.1.0-macos-universal.dmg` | Disk image: open it and drag the programs into **Applications** |
-| `TMC_Suite-2.1.0-macos-universal.zip` | The same contents as an archive, in case the image does not open |
+| `TMC_Suite-2.2.0-macos-universal.dmg` | Disk image: open it and drag the programs into **Applications** |
+| `TMC_Suite-2.2.0-macos-universal.zip` | The same contents as an archive, in case the image does not open |
 
 1. Open the `.dmg` file and drag the seven programs into **Applications**. Copy the manual and the
    `Samples` folder wherever is convenient.
@@ -146,7 +146,7 @@ what is possible depends on the Mac:
 | Stays on the processor | small grids (below 150 thousand nodes for H, 60 thousand for X; `TMC_GPU_MIN_NODES` changes it), and grids that do not fit into the card's memory; the time report gives the reason |
 
 The numbers do not change: on Windows and Linux the card gives the same results as the processor, bit
-for bit. Version 2.1.0 has not been run on a real video card under macOS yet.
+for bit. Version 2.2.0 has not been run on a real video card under macOS yet.
 More: [video card on macOS](https://www.tamic.ru/docs/platforms/macos.html#gpu),
 [manual chapter](https://www.tamic.ru/docs/user-manual/gpu.html).
 
@@ -155,6 +155,20 @@ More: [video card on macOS](https://www.tamic.ru/docs/platforms/macos.html#gpu),
 The kernels read `.tpl` task files. The language is described on the website:
 [`.tpl` language guide](https://www.tamic.ru/docs/user-manual/tpl-guide.html). TPL Designer writes the same
 files without manual typing.
+
+## What's new in 2.2
+
+- **Port for a set of frequencies** (multiplexer, scheme by K. N. Klimov). A set of tones from a `.sig` file is computed in one run, and the port
+  is matched at every tone. It turns on by itself; pulses and single-frequency tasks are computed as before.
+- **Ideal absorber** `ABSORBER_IDEAL`: no reflection at any angle of incidence (below 0.1 % up to 80° with 8 grid steps).
+- **Field sensors**: the `SENSOR` line writes the field at a point, on a line or on an arc.
+- **Errors in a task** are reported all at once, with the file, the line and advice.
+- **Light theme** in all programs, files can be dropped on any window.
+- **Viewers**: Smith chart and matching, Z/Y/ABCD, reflectometry, spectra and resonances, polar patterns, RCS; probes, line profile, difference of
+  two runs and maximum maps in FieldView.
+- **TPL Designer**: “Run in kernel”, sensors in the drawing, “Absorber at the edges”, H ↔ X conversion of a waveguide.
+
+The same code as in the Windows edition 5.2. Full list: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## What's new in 2.1
 
@@ -253,8 +267,8 @@ C++ · Qt 6 · Metal · macOS 13+ (Apple Silicon и Intel)
 направленности, сигналы во времени и электромагнитные поля, а вьюверы позволяют изучать результаты.
 
 Этот репозиторий — **версия для macOS**: **7 программ** и **6 библиотек**, пакеты `.app`. Один образ
-работает и на Apple Silicon, и на Intel. Версия 2.1 соответствует Windows-версии 5.1 и версии для Linux
-2.1: те же окна, меню и панели, тот же расчётный код. Форматы файлов совместимы: задание, посчитанное в
+работает и на Apple Silicon, и на Intel. Версия 2.2 соответствует Windows-версии 5.2 и версии для Linux
+2.2: те же окна, меню и панели, тот же расчётный код. Форматы файлов совместимы: задание, посчитанное в
 Windows, открывается здесь, а результат отсюда открывается в Windows.
 
 ## Состав
@@ -295,7 +309,7 @@ Windows, открывается здесь, а результат отсюда �
 
 ## Установка
 
-> **Выпуск 2.1.0 пока не запускался на настоящем маке.** Он собран кросс-набором: проверены сборка,
+> **Выпуск 2.2.0 пока не запускался на настоящем маке.** Он собран кросс-набором: проверены сборка,
 > пакеты, подпись и образ, но не работа программ. См. [Issues](../../issues).
 
 Оба файла — в [Releases](../../releases). Нужны macOS 13 Ventura или новее, Apple Silicon или Intel,
@@ -304,8 +318,8 @@ Windows, открывается здесь, а результат отсюда �
 
 | Файл | Для чего |
 |---|---|
-| `TMC_Suite-2.1.0-macos-universal.dmg` | Образ: открыть и перетащить программы в **Программы** |
-| `TMC_Suite-2.1.0-macos-universal.zip` | Тот же состав архивом, если образ не открывается |
+| `TMC_Suite-2.2.0-macos-universal.dmg` | Образ: открыть и перетащить программы в **Программы** |
+| `TMC_Suite-2.2.0-macos-universal.zip` | Тот же состав архивом, если образ не открывается |
 
 1. Откройте `.dmg` и перетащите семь программ в **Программы**. Руководство и папку `Samples`
    скопируйте туда, где удобно.
@@ -376,7 +390,7 @@ echo $?
 | Остаётся на процессоре | небольшие сетки (менее 150 тысяч узлов для H, 60 тысяч для X; меняется переменной `TMC_GPU_MIN_NODES`) и сетки, не помещающиеся в память карты; причину называет отчёт о времени |
 
 Числа не меняются: в Windows и Linux карта даёт те же результаты, что процессор, бит в бит. На
-настоящей видеокарте под macOS версия 2.1.0 пока не проверялась.
+настоящей видеокарте под macOS версия 2.2.0 пока не проверялась.
 Подробно: [видеокарта на macOS](https://www.tamic.ru/docs/platforms/macos.html#gpu),
 [глава руководства](https://www.tamic.ru/docs/user-manual/gpu.html).
 
@@ -385,6 +399,20 @@ echo $?
 Ядра читают файлы заданий `.tpl`. Язык описан на сайте:
 [справочник языка `.tpl`](https://www.tamic.ru/docs/user-manual/tpl-guide.html). TPL Designer пишет те же
 файлы без ручного набора.
+
+## Что нового в версии 2.2
+
+- **Порт для набора частот** (мультиплексор, схема К. Н. Климова). Набор тонов из файла `.sig` считается за один прогон, и порт согласован
+  на каждом тоне. Включается сам; импульсы и одночастотные задания считаются как раньше.
+- **Идеальный поглотитель** `ABSORBER_IDEAL`: не отражает под любым углом (меньше 0,1 % до 80° при 8 шагах сетки).
+- **Датчики поля**: строка `SENSOR` записывает поле в точке, на линии или на дуге.
+- **Ошибки в задании** сообщаются все сразу, с файлом, строкой и советом.
+- **Светлое оформление** во всех программах, файл можно бросить в любое окно.
+- **Вьюверы**: диаграмма Смита и согласование, Z/Y/ABCD, рефлектограмма, спектры и резонансы, полярные диаграммы, ЭПР; в FieldView — значения в
+  точке, профиль, разность двух расчётов, карта максимумов.
+- **TPL Designer**: «Рассчитать в ядре», датчики на чертеже, «Поглотитель по краям», перевод волновода между H и X.
+
+Код тот же, что в версии для Windows 5.2. Полный список — в [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Что нового в версии 2.1
 
