@@ -89,6 +89,10 @@ public:
     /// @param[in] sprites  список картинок (не копируется; рисуются первые 8); `nullptr` — нет
     void setSprites(const std::vector<Sprite> *sprites) { m_sprites = sprites; update(); }
 
+    /// @brief Включает проведение линии мышью: Ctrl и левая кнопка вместо поворота.
+    /// @param[in] on  `true` — сигнал `lineDrawn()`; `false` — Ctrl с мышью ничего особого не делает
+    void setLineDrawing(bool on) { m_lineDrawing = on; }
+
     /// @brief Возвращает матрицу проекции и вида для текущих сцены, камеры и размера виджета.
     ///
     /// Матрица вида и проекции без поправки под графический интерфейс.
@@ -149,13 +153,18 @@ Q_SIGNALS:
     /// @param factor  множитель масштаба, 1,0015 в степени угла поворота колеса (1/8 градуса)
     void zoomRequested(double factor);
     /// @brief Сигнал: двойной щелчок левой кнопкой (перечитать файл и пределы Z).
-    void doubleClicked();
+    /// @param at  точка окна, логические пиксели
+    void doubleClicked(const QPointF &at);
     /// @brief Сигнал: щелчок правой кнопкой без перетаскивания (окно «Параметры»).
     /// @param globalPos  точка щелчка, экранные координаты
     void rightClicked(const QPoint &globalPos);
     /// @brief Сигнал: Shift + щелчок левой кнопкой — поставить «значение в точке».
     /// @param px  точка окна, логические пиксели
     void probeRequested(const QPointF &px);
+    /// @brief Сигнал: при включённом `setLineDrawing()` мышь с Ctrl и левой кнопкой провела линию.
+    /// @param from  точка нажатия, логические пиксели
+    /// @param to    текущая точка, логические пиксели
+    void lineDrawn(const QPointF &from, const QPointF &to);
     /// @brief Сигнал: кадр нарисован.
     void frameRendered();
     /// @brief Сигнал: создан (или пересоздан) объект RHI.
@@ -304,6 +313,10 @@ private:
     /// Последняя точка и точка нажатия, логические пиксели.
     QPointF m_lastPos, m_pressPos;
     ///@}
+    /// Ctrl и левая кнопка проводят линию.
+    bool m_lineDrawing = false;
+    /// Линия проводится: левая кнопка нажата вместе с Ctrl.
+    bool m_drawingLine = false;
     /// Мышь сдвинулась от точки нажатия больше чем на 4 точки.
     bool m_dragged = false;
 };

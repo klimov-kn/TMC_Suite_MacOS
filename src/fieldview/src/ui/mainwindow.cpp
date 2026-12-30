@@ -5,16 +5,35 @@
 /// Часть модуля FieldView (слой `ui`). Описание класса — в `mainwindow.h`.
 /// @see https://www.tamic.ru/docs/code/fieldview.html#mainwindow
 #include "mainwindow.h"
+#include "numberinput.h"
 #ifdef TMC_FV_COMMON_ABOUT
 #include "aboutbox.h"
+#include "colorscaledialog.h"
+#include "filedrop.h"
+#include "fullscreen.h"
+#include "welcomepanel.h"
 #include "i18n/tmci18n.h"
+#endif
+#include "differencedocument.h"
+#include "maximumdocument.h"
+#include "variantsdocument.h"
+#ifdef TMC_FV_CURVES
+#include "taskinfo.h"
 #endif
 #include "fielddocument.h"
 #include "fieldpane.h"
+#ifdef TMC_FV_CURVES
+#include "fieldcurves.h"
+#endif
 #include "gifwriter.h"
 #include "icons.h"
 #include "parametersdialog.h"
 #include "theme.h"
+#ifdef TMC_FV_COMMON_ABOUT
+#include "kernellink.h"
+#endif
+#include "uitext.h"
+#include "skin/tmcskin.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -29,8 +48,6 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDockWidget>
-#include <QDragEnterEvent>
-#include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -40,7 +57,6 @@
 #include <QMdiSubWindow>
 #include <QMenuBar>
 #include <QMessageBox>
-#include <QMimeData>
 #include <QPageSetupDialog>
 #include <QPainter>
 #include <QPrintDialog>
@@ -53,6 +69,7 @@
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QTableWidget>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QUrl>
@@ -126,13 +143,31 @@ const QString kFilter = QStringLiteral(
     "Файлы поля (*.ex *.ey *.hz *.em *.tf *.AMP *.FAZ *.frames *.tt);;Поле в такт (*.ex *.tf);;"
     "Амплитуда и фаза (*.AMP *.FAZ);;Серия тактов (*.ex.frames);;Все файлы (*.*)");
 
+#ifdef TMC_FV_CURVES
+/// @brief Показывает окно с графиком; у окна документа такое окно одно.
+/// @tparam Window  класс окна
+/// @param[in] pane  окно документа
+/// @param[in] name  имя объекта окна
+template <class Window>
+void showCurves(FieldPane *pane, const char *name)
+{
+    QDialog *w = pane->findChild<QDialog *>(QString::fromLatin1(name), Qt::FindDirectChildrenOnly);
+    if (!w) {
+        w = new Window(pane);
+        w->resize(860, 560);
+    }
+    w->show();
+    w->raise();
+    w->activateWindow();
+}
+#endif
+
 } // namespace
 
 MainWindow::MainWindow()
 {
     setWindowTitle(QStringLiteral("FieldView — просмотр полей"));
     setWindowIcon(appIcon());
-    setAcceptDrops(true);
     m_mdi = new QMdiArea;
     m_mdi->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_mdi->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -151,6 +186,29 @@ MainWindow::MainWindow()
     buildToolbars();
     buildStatusBar();
     buildLevelsDock();
+    m_welcome = new WelcomePanel(m_mdi, [this]() { fileOpen(); });
+    connect(m_welcome, &WelcomePanel::openRequested, this, [this](const QString &path) { openFile(path); });
+    connect(m_welcome, &WelcomePanel::removeRequested, this, [this](const QString &path) {
+        QSettings s;
+        QStringList l = s.value(QStringLiteral("RecentFiles")).toStringList();
+        l.removeAll(path);
+        s.setValue(QStringLiteral("RecentFiles"), l);
+        updateRecentMenu();
+    });
+    connect(m_welcome, &WelcomePanel::clearRequested, this, [this]() {
+        QSettings().remove(QStringLiteral("RecentFiles"));
+        updateRecentMenu();
+    });
+    updateRecentMenu();
+    filedrop::Options drop;
+    drop.suffixes = {QStringLiteral("ex"), QStringLiteral("ey"), QStringLiteral("hz"), QStringLiteral("em"), QStringLiteral("tf"),
+                     QStringLiteral("amp"), QStringLiteral("faz"), QStringLiteral("frames"), QStringLiteral("tt")};
+    drop.many = true;
+    drop.open = [this](const QStringList &files) {
+        for (const QString &f : files)
+            openFile(f);
+    };
+    filedrop::install(this, drop);
     QSettings s;
     restoreGeometry(s.value(QStringLiteral("TMC_GraphicsOutputFieldFile/INIWND")).toByteArray());
     restoreState(s.value(QStringLiteral("TMC_GraphicsOutputFieldFile/WindowState")).toByteArray());
@@ -160,7 +218,12 @@ MainWindow::MainWindow()
     updateStatus();
 }
 
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow()
+{
+    // Поля окна разрушаются раньше базового QWidget, а он, закрываясь, ещё раз активирует окно документа:
+    // обработчик читал бы уже удалённые действия.
+    disconnect(m_mdi, nullptr, this, nullptr);
+}
 
 FieldPane *MainWindow::activePane() const
 {
@@ -226,6 +289,16 @@ void MainWindow::buildActions()
     // --- File.
     appCmd(QStringLiteral("ID_FILE_OPEN"), QStringLiteral("&Открыть…"), QStringLiteral("Открыть файл поля (File → Open)"),
            {K(K::Open)}, [this]() { fileOpen(); });
+    cmd(QStringLiteral("ID_FILE_DIFFERENCE"), QStringLiteral("&Разность с другим расчётом…"),
+        QStringLiteral("Вычесть из поля этого окна поле другого файла на той же сетке"), {}, [this](FieldPane *) { fileDifference(); },
+        nullptr, [](FieldPane *p) { return p->document()->hasData() && !p->document()->isDifference() && !p->document()->isVariants(); });
+    cmd(QStringLiteral("ID_FIELD_MAXIMUM"), QStringLiteral("&Карта максимумов |поля|"),
+        QStringLiteral("Наибольшее |поле| каждого узла за все такты: видно, где импульсы сложились"), {K(Qt::CTRL | Qt::Key_M)},
+        [this](FieldPane *p) { openMaximum(p); }, nullptr,
+        [](FieldPane *p) { return p->document()->hasData() && !p->document()->isMaximum() && !p->document()->isVariants() && !p->document()->path().endsWith(QLatin1String(".FAZ"), Qt::CaseInsensitive); });
+    cmd(QStringLiteral("ID_FIELD_LOSS"), QStringLiteral("Карта по&глощаемой мощности"),
+        QStringLiteral("Где теряется мощность: σ|E|²/2 по файлу амплитуды .AMP или энергия за показанные такты; нужны потери и топология ядра X"), {},
+        [this](FieldPane *p) { openMaximum(p, true); }, nullptr, [](FieldPane *p) { return LossDocument::possible(*p->document()); });
     cmd(QStringLiteral("ID_FILE_CLOSE"), QStringLiteral("&Закрыть"), QStringLiteral("Закрыть окно документа (File → Close)"),
         {K(Qt::CTRL | Qt::Key_F4)}, [this](FieldPane *) { m_mdi->closeActiveSubWindow(); });
     cmd(QStringLiteral("ID_FILE_SAVE_IMAGE"), QStringLiteral("Сохранить &изображение…"),
@@ -294,6 +367,14 @@ void MainWindow::buildActions()
     cmd(QStringLiteral("ID_VIEW_TOPOLOGY_BOUNDARY_PLASMA"), QStringLiteral("П&лазма (контуры)"),
         QStringLiteral("Новое: контуры плазменных блоков X-моды (RECT_STAT_N/_B/_Y …)"), {},
         [](FieldPane *p) { p->toggle(p->settings().topo.plasma); }, [](FieldPane *p) { return p->settings().topo.plasma; }, topoOn);
+    cmd(QStringLiteral("ID_VIEW_TOPOLOGY_CUTOFF"), QStringLiteral("Линия &отсечки (ε = 0)"),
+        QStringLiteral("Граница, за которой волна в плазме не распространяется, поверх поля"), {},
+        [](FieldPane *p) { p->toggle(p->settings().topo.cutoff); }, [](FieldPane *p) { return p->settings().topo.cutoff; },
+        [](FieldPane *p) { return p->document()->hasTopology() && !p->document()->topology().cutoff().empty(); });
+    cmd(QStringLiteral("ID_VIEW_TOPOLOGY_SENSORS"), QStringLiteral("Датчи&ки поля"),
+        QStringLiteral("Показывать датчики поля: точки, дуги и линии с именами"), {K(Qt::SHIFT | Qt::Key_K)},
+        [](FieldPane *p) { p->toggle(p->settings().topo.sensors); }, [](FieldPane *p) { return p->settings().topo.sensors; },
+        [](FieldPane *p) { return p->document() && !p->document()->sensors().empty(); });
     // Eps.
     cmd(QStringLiteral("ID_FLAGDRAWLINEEPS"), QStringLiteral("&Сетка"), QStringLiteral("Слой ε: сетка (Eps → Line)"),
         {K(Qt::ALT | Qt::Key_L)}, [](FieldPane *p) { p->toggle(p->settings().eps.line); },
@@ -308,14 +389,16 @@ void MainWindow::buildActions()
     cmd(QStringLiteral("ID_VIEW_EPS_SIZE"), QStringLiteral("&Шкала Z"), QStringLiteral("Слой ε: шкала по оси Z в сцене (Eps → Size)"),
         {K(Qt::ALT | Qt::Key_J)}, [](FieldPane *p) { p->toggle(p->settings().eps.drawZSize); },
         [](FieldPane *p) { return p->settings().eps.drawZSize; });
-    const char *typeIds[4] = {"ID_EPS_TYPE_EPS", "ID_EPS_TYPE_N", "ID_EPS_TYPE_Y", "ID_EPS_TYPE_B"};
-    const char *typeText[4] = {"ε — проницаемость (Eps+)", "N — концентрация электронов", "Y — потери", "B — магнитное поле"};
-    for (int i = 0; i < 4; ++i) {
+    const char *typeIds[kGridTypes] = {"ID_EPS_TYPE_EPS", "ID_EPS_TYPE_N", "ID_EPS_TYPE_Y", "ID_EPS_TYPE_B",
+                                       "ID_EPS_TYPE_RATIO", "ID_EPS_TYPE_WAVE", "ID_EPS_TYPE_SIGMA"};
+    const char *typeText[kGridTypes] = {"ε — проницаемость (Eps+)", "N — концентрация электронов", "Y — потери", "B — магнитное поле",
+                                        "f_p/f — плазменная частота к частоте расчёта", "ε волны в подмагниченной плазме", "σ — проводимость, См/м"};
+    for (int i = 0; i < kGridTypes; ++i) {
         cmd(QString::fromLatin1(typeIds[i]), QString::fromUtf8(typeText[i]),
             QStringLiteral("Слой ε показывает: %1 (Eps → Type)").arg(QString::fromUtf8(typeText[i])), {},
             [i](FieldPane *p) { p->setEpsType(i); },
             [i](FieldPane *p) { return p->settings().eps.type == i; },
-            [i](FieldPane *p) { return i == 0 || p->hasPlasma(); });
+            [i](FieldPane *p) { return i == 0 || (p->document()->hasTopology() && p->document()->topology().hasGrid(i)); });
     }
     // Field.
     cmd(QStringLiteral("ID_FLAGDRAWLINE"), QStringLiteral("&Сетка"), QStringLiteral("Поле: сетка (Field → Line)"),
@@ -339,12 +422,38 @@ void MainWindow::buildActions()
         QStringLiteral("Метка и значение поля в точке; стрелки двигают точку, Shift+щелчок ставит её (Field → Value)"),
         {K(Qt::ALT | Qt::Key_A)}, [](FieldPane *p) { p->toggle(p->settings().probe); },
         [](FieldPane *p) { return p->settings().probe; });
+#ifdef TMC_FV_CURVES
+    const PaneBool hasField = [](FieldPane *p) { return p->document()->hasData(); };
+    cmd(QStringLiteral("ID_FIELD_PROFILE"), QStringLiteral("П&рофиль вдоль линии…"),
+        QStringLiteral("График поля вдоль линии; Ctrl и левая кнопка мыши проводят её на поле"), {K(Qt::CTRL | Qt::Key_L)},
+        [](FieldPane *p) { showCurves<LineProfileWindow>(p, "lineProfile"); }, nullptr, hasField);
+    cmd(QStringLiteral("ID_FIELD_SIGNAL"), QStringLiteral("С&игнал в точке…"),
+        QStringLiteral("График поля в точке от времени по всем тактам; Shift+щелчок выбирает точку"), {K(Qt::CTRL | Qt::Key_I)},
+        [](FieldPane *p) { showCurves<PointSignalWindow>(p, "pointSignal"); }, nullptr,
+        [](FieldPane *p) { return p->document()->hasData() && !p->document()->isVariants(); });
+    cmd(QStringLiteral("ID_FIELD_SERIES"), QStringLiteral("Анимация по параметру с&ерии"),
+        QStringLiteral("Поле всех вариантов серии по порядку: как меняется картина с ростом N, B, ν или ε"), {},
+        [this](FieldPane *p) { openSeries(p); }, nullptr, [](FieldPane *p) { return p->document()->hasData() && !p->document()->isVariants() && !p->document()->isMaximum() && !p->document()->isDifference(); });
+    // Два пункта, а не один с галочкой: повторный выбор «Бегущей волны» не должен её останавливать.
+    cmd(QStringLiteral("ID_SERIES_WAVE"), QStringLiteral("Бегущая &волна"),
+        QStringLiteral("Серия: показывать движение волны, а не амплитуду; рядом с файлами .AMP нужны файлы .FAZ"), {},
+        [](FieldPane *p) {
+            p->setWave(true);
+            p->setPlaying(true);
+        },
+        [](FieldPane *p) { return p->document()->isWave(); }, [](FieldPane *p) { return p->document()->hasWave(); });
+    cmd(QStringLiteral("ID_SERIES_AMPLITUDE"), QStringLiteral("&Амплитуда (без движения)"),
+        QStringLiteral("Серия: показывать амплитуду поля, волна не движется"), {}, [](FieldPane *p) { p->setWave(false); },
+        [](FieldPane *p) { return p->document()->isVariants() && !p->document()->isWave(); }, [](FieldPane *p) { return p->document()->isVariants(); });
+#endif
     cmd(QStringLiteral("ID_FIELD_MODUL"), QStringLiteral("&Модуль"), QStringLiteral("Поле: показывать модуль |E| (Field → Modul)"),
         {K(Qt::ALT | Qt::Key_M)}, [](FieldPane *p) { p->toggle(p->settings().field.modulus); },
         [](FieldPane *p) { return p->settings().field.modulus; });
-    const char *scaleIds[4] = {"ID_FIELD_SCALE_AUTO", "ID_FIELD_SCALE_WAVE", "ID_FIELD_SCALE_GLOW", "ID_FIELD_SCALE_CUSTOM"};
-    const char *scaleText[4] = {"Шкала: авто", "Шкала «Волна»", "Шкала «Свечение»", "Шкала: 20 цветов уровней"};
-    for (int i = 0; i < 4; ++i) {
+    const char *scaleIds[5] = {"ID_FIELD_SCALE_AUTO", "ID_FIELD_SCALE_WAVE", "ID_FIELD_SCALE_GLOW", "ID_FIELD_SCALE_CUSTOM",
+                               "ID_FIELD_SCALE_RAINBOW"};
+    const char *scaleText[5] = {"Шкала: авто", "Шкала «Волна»", "Шкала «Свечение»", "Шкала: 20 цветов уровней",
+                                "Шкала: сине-зелёно-красная"};
+    for (int i = 0; i < 5; ++i) {
         cmd(QString::fromLatin1(scaleIds[i]), QString::fromUtf8(scaleText[i]), QStringLiteral("Новое: цветовая шкала поля"), {},
             [i](FieldPane *p) {
                 ViewSettings s = p->settings();
@@ -353,9 +462,29 @@ void MainWindow::buildActions()
             },
             [i](FieldPane *p) { return int(p->settings().field.scale) == i; });
     }
+    for (const bool field : {true, false})
+        cmd(field ? QStringLiteral("ID_FIELD_SCALE_PROPERTIES") : QStringLiteral("ID_EPS_SCALE_PROPERTIES"), QStringLiteral("Свойства шкалы…"),
+            QStringLiteral("Вид шкалы, своя шкала, ступени и пределы; то же — двойной щелчок по шкале на рисунке"), {},
+            [this, field](FieldPane *p) { openScale(p, field); });
     cmd(QStringLiteral("ID_FIELD_SMOOTH"), QStringLiteral("Плавная шкала (256 уровней)"),
         QStringLiteral("Плавная шкала или 20 уровней цвета (256 Resolution)"), {},
         [](FieldPane *p) { p->toggle(p->settings().field.smooth); }, [](FieldPane *p) { return p->settings().field.smooth; });
+    cmd(QStringLiteral("ID_FIELD_PHASE"), QStringLiteral("Фаза: циклическая шкала ±180°"),
+        QStringLiteral("Файл фазы .FAZ: −180° и +180° — один цвет, ложной границы между ними нет"), {},
+        [](FieldPane *p) { p->toggle(p->settings().field.phaseCyclic); },
+        [](FieldPane *p) { return p->settings().field.phaseCyclic; }, [](FieldPane *p) { return p->isPhaseFile(); });
+    const char *unitIds[3] = {"ID_FIELD_PHASE_AUTO", "ID_FIELD_PHASE_DEG", "ID_FIELD_PHASE_RAD"};
+    const char *unitText[3] = {"Единицы фазы: определить по размаху", "Единицы фазы: градусы", "Единицы фазы: радианы"};
+    for (int i = 0; i < 3; ++i) {
+        cmd(QString::fromLatin1(unitIds[i]), QString::fromUtf8(unitText[i]),
+            QStringLiteral("В каких единицах записана фаза в файле .FAZ (ANGLE_UNIT задания)"), {},
+            [i](FieldPane *p) {
+                ViewSettings s = p->settings();
+                s.field.phaseUnits = i;
+                p->applySettings(s);
+            },
+            [i](FieldPane *p) { return p->settings().field.phaseUnits == i; }, [](FieldPane *p) { return p->isPhaseFile(); });
+    }
     cmd(QStringLiteral("ID_FIELD_ZPERFRAME"), QStringLiteral("Пределы по текущему такту"),
         QStringLiteral("Новое: пределы шкалы по текущему такту (иначе — по всем показанным)"), {},
         [](FieldPane *p) { p->toggle(p->settings().field.zPerFrame); }, [](FieldPane *p) { return p->settings().field.zPerFrame; });
@@ -452,6 +581,18 @@ void MainWindow::buildActions()
         [](FieldPane *p) { p->document()->clearHistory(); }, nullptr,
         [](FieldPane *p) { return p->frameCount() > 1 && !p->document()->isSeriesFile(); });
 
+    // --- Полный экран.
+    appCmd(QStringLiteral("ID_VIEW_FULLSCREEN"), QStringLiteral("Во весь &экран"),
+           QStringLiteral("Только поле, без меню и панелей; выход — F11 или Esc"), {K(Qt::Key_F11)},
+           [this]() { setFieldFullScreen(!m_fullScreen); })
+        ->setCheckable(true);
+    auto *leave = new QAction(this);
+    leave->setObjectName(QStringLiteral("leaveFullScreen"));
+    leave->setShortcut(K(Qt::Key_Escape));
+    leave->setEnabled(false);
+    connect(leave, &QAction::triggered, this, [this]() { setFieldFullScreen(false); });
+    addAction(leave);
+
     // --- Window.
     appCmd(QStringLiteral("ID_WINDOW_NEW"), QStringLiteral("&Новое окно"), QStringLiteral("Ещё одно окно того же документа (Window → New Window)"),
            {}, [this]() { newWindow(); });
@@ -475,6 +616,7 @@ void MainWindow::buildMenus()
     const auto A = [this](const char *id) { return m_actions.value(QString::fromLatin1(id)); };
     QMenu *file = menuBar()->addMenu(QStringLiteral("&Файл"));
     file->addAction(A("ID_FILE_OPEN"));
+    file->addAction(A("ID_FILE_DIFFERENCE"));
     file->addAction(A("ID_FILE_CLOSE"));
     file->addSeparator();
     file->addAction(A("ID_FILE_SAVE_IMAGE"));
@@ -508,16 +650,17 @@ void MainWindow::buildMenus()
     tdim->addAction(A("ID_VIEW_TOPOLOGY_SIZE_LINKLIST"));
     QMenu *tb = topo->addMenu(QStringLiteral("Границы (Boundary)"));
     for (const char *id : {"ID_VIEW_TOPOLOGY_BOUNDARY_EPS", "ID_VIEW_TOPOLOGY_BOUNDARY_METAL", "ID_VIEW_TOPOLOGY_BOUNDARY_MAGNETIC",
-                           "ID_VIEW_TOPOLOGY_BOUNDARY_ABSORBER", "ID_VIEW_TOPOLOGY_BOUNDARY_INPUT", "ID_VIEW_TOPOLOGY_BOUNDARY_PLASMA"})
+                           "ID_VIEW_TOPOLOGY_BOUNDARY_ABSORBER", "ID_VIEW_TOPOLOGY_BOUNDARY_INPUT", "ID_VIEW_TOPOLOGY_BOUNDARY_PLASMA", "ID_VIEW_TOPOLOGY_CUTOFF", "ID_VIEW_TOPOLOGY_SENSORS"})
         tb->addAction(A(id));
     QMenu *eps = view->addMenu(QStringLiteral("&ε и плазма (Eps)"));
     eps->addAction(A("ID_FLAGDRAWLINEEPS"));
     eps->addAction(A("ID_FLAGDRAWSURFACEEPS"));
     eps->addAction(A("ID_DIMENSION23SWITCHEPS"));
     eps->addAction(A("ID_VIEW_EPS_SIZE"));
+    eps->addAction(A("ID_EPS_SCALE_PROPERTIES"));
     QMenu *et = eps->addMenu(QStringLiteral("Величина (Type)"));
     auto *etg = new QActionGroup(this);
-    for (const char *id : {"ID_EPS_TYPE_EPS", "ID_EPS_TYPE_N", "ID_EPS_TYPE_Y", "ID_EPS_TYPE_B"}) {
+    for (const char *id : {"ID_EPS_TYPE_EPS", "ID_EPS_TYPE_WAVE", "ID_EPS_TYPE_N", "ID_EPS_TYPE_RATIO", "ID_EPS_TYPE_B", "ID_EPS_TYPE_SIGMA", "ID_EPS_TYPE_Y"}) {
         et->addAction(A(id));
         etg->addAction(A(id));
     }
@@ -528,16 +671,38 @@ void MainWindow::buildMenus()
     fld->addAction(A("ID_VIEW_FIELD_SIZE"));
     fld->addAction(A("ID_FIELD_L"));
     fld->addAction(A("ID_FIELD_VALUE"));
+#ifdef TMC_FV_CURVES
+    fld->addAction(A("ID_FIELD_PROFILE"));
+    fld->addAction(A("ID_FIELD_SIGNAL"));
+    fld->addAction(A("ID_FIELD_SERIES"));
+    QMenu *series = fld->addMenu(QStringLiteral("Серия показывает"));
+    auto *seriesGroup = new QActionGroup(this);
+    for (const char *id : {"ID_SERIES_WAVE", "ID_SERIES_AMPLITUDE"}) {
+        series->addAction(A(id));
+        seriesGroup->addAction(A(id));
+    }
+#endif
+    fld->addAction(A("ID_FIELD_MAXIMUM"));
+    fld->addAction(A("ID_FIELD_LOSS"));
     fld->addAction(A("ID_FIELD_MODUL"));
     fld->addSeparator();
     QMenu *sc = fld->addMenu(QStringLiteral("Цветовая шкала"));
     auto *scg = new QActionGroup(this);
-    for (const char *id : {"ID_FIELD_SCALE_AUTO", "ID_FIELD_SCALE_WAVE", "ID_FIELD_SCALE_GLOW", "ID_FIELD_SCALE_CUSTOM"}) {
+    sc->addAction(A("ID_FIELD_SCALE_PROPERTIES"));
+    sc->addSeparator();
+    for (const char *id : {"ID_FIELD_SCALE_AUTO", "ID_FIELD_SCALE_WAVE", "ID_FIELD_SCALE_GLOW", "ID_FIELD_SCALE_RAINBOW", "ID_FIELD_SCALE_CUSTOM"}) {
         sc->addAction(A(id));
         scg->addAction(A(id));
     }
     sc->addSeparator();
     sc->addAction(A("ID_FIELD_SMOOTH"));
+    sc->addSeparator();
+    sc->addAction(A("ID_FIELD_PHASE"));
+    auto *pug = new QActionGroup(this);
+    for (const char *id : {"ID_FIELD_PHASE_AUTO", "ID_FIELD_PHASE_DEG", "ID_FIELD_PHASE_RAD"}) {
+        sc->addAction(A(id));
+        pug->addAction(A(id));
+    }
     fld->addAction(A("ID_FIELD_ZPERFRAME"));
     view->addSeparator();
     QMenu *zoom = view->addMenu(QStringLiteral("&Масштаб (Zoom)"));
@@ -576,13 +741,20 @@ void MainWindow::buildMenus()
     view->addSeparator();
     view->addAction(A("ID_VIEW_PROPORTIONALLY"));
     view->addSeparator();
+    view->addAction(A("ID_VIEW_FULLSCREEN"));
     QMenu *panels = view->addMenu(QStringLiteral("Панели"));
     // Заполняется в buildToolbars / buildStatusBar / buildLevelsDock.
     panels->setObjectName(QStringLiteral("panelsMenu"));
 #ifdef TMC_FV_COMMON_ABOUT
     view->addSeparator();
-    tmci18n::addLanguageMenu(view);   // язык интерфейса
+    // Надписи поверх сцены рисуются, словарь пакета их не видит: при смене языка они рисуются заново.
+    connect(tmci18n::addLanguageMenu(view), &QMenu::triggered, this, &MainWindow::redrawAll, Qt::QueuedConnection);
+    tmcskin::addThemeMenu(view);
 #endif
+    connect(tmcskin::notifier(), &tmcskin::Notifier::changed, this, [this]() {
+        m_mdi->setBackground(theme::bg());
+        redrawAll();
+    });
 
     QMenu *anim = menuBar()->addMenu(QStringLiteral("&Такты"));
     for (const char *id : {"ID_ANIM_PLAY", "ID_ANIM_PREV", "ID_ANIM_NEXT", "ID_ANIM_FIRST", "ID_ANIM_LAST"})
@@ -668,7 +840,7 @@ void MainWindow::buildToolbars()
     m_animBar->addWidget(m_frameLabel);
     auto *speedLabel = new QLabel(QStringLiteral("кадр/с"));
     speedLabel->setProperty("dim", true);
-    m_speed = new QSpinBox;
+    m_speed = new tmcui::CountBox;
     m_speed->setRange(1, 60);
     m_speed->setValue(ViewSettings::load().speed);
     m_speed->setToolTip(QStringLiteral("Скорость проигрывания тактов"));
@@ -687,13 +859,30 @@ void MainWindow::buildToolbars()
     m_speed->setParent(this);
     m_speed->setVisible(false);
     delete speedLabel;
+    // Серия вариантов: время показа задаёт пользователь, ядро в ней не участвует.
+    auto *holdLabel = new QLabel(QStringLiteral("на вариант, с"));
+    holdLabel->setProperty("dim", true);
+    m_hold = new tmcui::CountBox;
+    m_hold->setObjectName(QStringLiteral("seriesHold"));
+    m_hold->setRange(1, 600);
+    m_hold->setValue(QSettings().value(QStringLiteral("SeriesHold"), 12).toInt());
+    m_hold->setToolTip(QStringLiteral("Сколько секунд показывать каждый вариант серии"));
+    m_hold->setFocusPolicy(Qt::ClickFocus);
+    connect(m_hold, &QSpinBox::valueChanged, this, [this](int v) {
+        if (m_updating)
+            return;
+        QSettings().setValue(QStringLiteral("SeriesHold"), v);
+        if (FieldPane *p = activePane())
+            p->setHold(v);
+    });
+    m_seriesActions = {m_animBar->addWidget(holdLabel), m_animBar->addWidget(m_hold)};
     m_animBar->addSeparator();
     auto *gainLabel = new QLabel(QStringLiteral("контраст ×"));
     gainLabel->setProperty("dim", true);
-    m_gain = new QSpinBox;
+    m_gain = new tmcui::CountBox;
     m_gain->setRange(1, 100);
-    m_gain->setToolTip(QStringLiteral("Контраст раскраски и высоты: авто-пределы шкалы делятся на это число "
-                                      "(значения за пределами — крайним цветом)"));
+    m_gain->setToolTip(QStringLiteral("Контраст раскраски: пределы шкалы цвета делятся на это число, и слабое поле видно ярче. "
+                                      "Высота от него не меняется: волна показана целиком, пики не срезаются"));
     m_gain->setFocusPolicy(Qt::ClickFocus);
     connect(m_gain, &QSpinBox::valueChanged, this, [this](int v) {
         if (m_updating)
@@ -707,10 +896,16 @@ void MainWindow::buildToolbars()
     m_animBar->addAction(A("ID_VIEW_PARAMETERS"));
     m_animBar->addAction(A("ID_FIELD_MODUL"));
     m_animBar->addAction(A("ID_FIELD_VALUE"));
+#ifdef TMC_FV_CURVES
+    m_animBar->addAction(A("ID_FIELD_PROFILE"));
+    m_animBar->addAction(A("ID_FIELD_SIGNAL"));
+#endif
     m_animBar->addAction(A("ID_FIELD_L"));
     m_animBar->addSeparator();
     m_animBar->addAction(A("ID_FILE_SAVE_IMAGE"));
     m_animBar->addAction(A("ID_EXPORT_ANIMATION"));
+    m_animBar->addSeparator();
+    m_animBar->addAction(A("ID_VIEW_FULLSCREEN"));
 
     if (QMenu *panels = menuBar()->findChild<QMenu *>(QStringLiteral("panelsMenu"))) {
         QAction *t1 = m_mainBar->toggleViewAction();
@@ -789,6 +984,12 @@ void MainWindow::connectPane(FieldPane *pane)
         updateStatus();
     });
     connect(pane, &FieldPane::requestParameters, this, [this](const QPoint &) { showParameters(); });
+    connect(pane, &FieldPane::scaleRequested, this, [this, pane](bool field, bool menu, const QPoint &at) {
+        if (menu)
+            scaleMenu(pane, field, at);
+        else
+            openScale(pane, field);
+    });
     connect(pane->view(), &FieldRhiView::frameRendered, this, [this]() {
         static qint64 last = 0;
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -797,6 +998,111 @@ void MainWindow::connectPane(FieldPane *pane)
             updateStatus();
         }
     });
+}
+
+namespace {
+
+/// Шкалы, подходящие показанной величине.
+int scaleUses(const FieldPane *p, bool field)
+{
+    return colorscale::Magnitude | colorscale::Signed | (field && p->isPhaseFile() ? int(colorscale::Phase) : 0);
+}
+
+/// @brief Ставит выбор в настройки слоя; шкала фазы включает циклический показ.
+void applyChoice(ViewSettings *s, const FieldPane *p, bool field, const colorscale::Choice &c)
+{
+    LayerSettings &l = field ? static_cast<LayerSettings &>(s->field) : static_cast<LayerSettings &>(s->eps);
+    l.smooth = c.levels < 2;
+    l.levels = c.levels < 2 ? 20 : c.levels;
+    const bool phase = field && p->isPhaseFile() && (colorscale::find(c.id, QString()).uses & colorscale::Phase);
+    if (field && p->isPhaseFile())
+        s->field.phaseCyclic = phase;
+    if (phase) {
+        s->field.phase = c;
+        return;
+    }
+    l.reversed = c.reversed;
+    l.setScaleId(c.id);
+}
+
+} // namespace
+
+void MainWindow::openScale(FieldPane *p, bool field)
+{
+#ifdef TMC_FV_COMMON_ABOUT
+    const ViewSettings &now = p->settings();
+    const LayerSettings &l = field ? static_cast<const LayerSettings &>(now.field) : static_cast<const LayerSettings &>(now.eps);
+    ColorScaleSetup setup;
+    setup.title = field ? p->valueName().isEmpty() ? uiText("поле", "field") : p->valueName() : p->mediumName();
+    setup.uses = scaleUses(p, field);
+    setup.standard.id = field ? QStringLiteral("auto") : QStringLiteral("tamic-glow");
+    const auto own = [&l](const QString &id, const QString &name, ScaleKind kind) {
+        colorscale::Scale s;
+        s.id = id;
+        s.name = name;
+        s.uses = colorscale::Magnitude | colorscale::Signed;
+        for (int i = 0; i < 20; ++i)
+            s.stops << colorscale::Stop{i / 19.0, scaleColor(kind, i / 19.0, l.custom)};
+        return s;
+    };
+    setup.first << own(QStringLiteral("auto"), field ? uiText("Авто: «Волна» или «Свечение»", "Auto: Wave or Glow") : uiText("Авто («Свечение»)", "Auto (Glow)"),
+                       field && p->fieldZMin() < 0 ? ScaleKind::Wave : ScaleKind::Glow)
+                << own(QStringLiteral("levels20"), uiText("20 цветов уровней (FieldView)", "20 level colors (FieldView)"), ScaleKind::Custom);
+    ColorScaleState state;
+    state.choice = {l.scaleId(), l.reversed, l.smooth ? 0 : l.levels};
+    if (field && p->phaseShown())
+        state.choice = {now.field.phase.id, now.field.phase.reversed, l.smooth ? 0 : l.levels};
+    const bool modulus = field && now.field.modulus;
+    state.automatic = l.zAuto;
+    state.lo = modulus ? 0 : field ? p->fieldZMin() : p->epsZMin();
+    state.hi = field ? p->fieldZMax() : p->epsZMax();
+    setup.limits = !(field && p->phaseShown());
+    ColorScaleDialog::openFor(setup, state, [p = QPointer<FieldPane>(p), field, modulus](const ColorScaleState &c) {
+        if (!p)
+            return;
+        ViewSettings s = p->settings();
+        applyChoice(&s, p, field, c.choice);
+        LayerSettings &to = field ? static_cast<LayerSettings &>(s.field) : static_cast<LayerSettings &>(s.eps);
+        to.zAuto = c.automatic;
+        if (!c.automatic) {
+            to.zMin = modulus ? -c.hi : c.lo;
+            to.zMax = c.hi;
+        }
+        p->applySettings(s);
+    }, this);
+#else
+    Q_UNUSED(field)
+    p->requestParameters(QPoint());
+#endif
+}
+
+void MainWindow::scaleMenu(FieldPane *p, bool field, const QPoint &at)
+{
+    auto *menu = new QMenu(this);
+    menu->setObjectName(QStringLiteral("scaleMenu"));
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->addAction(uiText("Свойства шкалы…", "Scale properties..."), this, [this, p, field]() { openScale(p, field); });
+    menu->addSeparator();
+    const LayerSettings &l = field ? static_cast<const LayerSettings &>(p->settings().field) : static_cast<const LayerSettings &>(p->settings().eps);
+    const QString now = field && p->phaseShown() ? p->settings().field.phase.id : l.scaleId();
+    const auto add = [&](const QString &id, const QString &name, int levels, const QIcon &icon) {
+        QAction *a = menu->addAction(icon, name, p, [p, field, id, levels]() {
+            ViewSettings s = p->settings();
+            applyChoice(&s, p, field, {id, false, levels});
+            p->applySettings(s);
+        });
+        a->setCheckable(true);
+        a->setChecked(id == now);
+    };
+    add(QStringLiteral("auto"), uiText("Авто", "Auto"), 0, QIcon());
+#ifdef TMC_FV_COMMON_ABOUT
+    for (const colorscale::Scale &s : colorscale::scales(scaleUses(p, field)))
+        add(s.id, s.name, s.levels, scaleIcon(s));
+#else
+    for (const colorscale::Scale &s : colorscale::scales(scaleUses(p, field)))
+        add(s.id, s.name, s.levels, QIcon());
+#endif
+    menu->popup(at);
 }
 
 void MainWindow::updateActions()
@@ -822,20 +1128,33 @@ void MainWindow::updateActions()
     m_frameLabel->setText(n > 0 ? QStringLiteral("%1 / %2").arg(p->frame() + 1).arg(n) : QStringLiteral("—"));
     if (p && m_speed->value() != p->settings().speed)
         m_speed->setValue(p->settings().speed);
+    for (QAction *a : m_seriesActions)
+        a->setVisible(p && p->document()->isVariants());
+    if (p && p->document()->isVariants())
+        m_hold->setValue(p->hold());
     if (p)
         m_gain->setValue(int(std::lround(p->settings().field.gain)));
-    m_gain->setEnabled(p != nullptr);
+    m_gain->setEnabled(p && p->settings().kind != FieldKind::Phase);
     m_updating = false;
     // Имя файла к заголовку при развёрнутом окне поля приписывает сама область MDI
     // («FieldView - [файл]», как в Windows-версии); своё не добавляем, иначе оно двоится.
     setWindowTitle(QStringLiteral("FieldView"));
 }
 
+void MainWindow::redrawAll()
+{
+    for (QMdiSubWindow *w : m_mdi->subWindowList())
+        if (auto *p = qobject_cast<FieldPane *>(w->widget()))
+            p->rebuildAll();
+    updateActions();
+    updateStatus();
+}
+
 void MainWindow::updateStatus()
 {
     FieldPane *p = activePane();
     if (!p) {
-        m_stTrace->setText(QStringLiteral("Готово. Откройте файл поля: Файл → Открыть (Ctrl+O)"));
+        m_stTrace->setText(uiText("Готово. Откройте файл поля: Файл → Открыть (Ctrl+O)", "Ready. Open a field file: File → Open (Ctrl+O)"));
         m_stStats->clear();
         m_stSync->clear();
         m_stBackend->clear();
@@ -846,29 +1165,16 @@ void MainWindow::updateStatus()
     const auto doc = p->document();
     QString sync;
     if (doc->syncEnabled()) {
-#ifdef TMC_FV_COMMON_ABOUT
-        const bool ru = tmci18n::russian();
-#else
-        const bool ru = true;
-#endif
-        sync = QStringLiteral("<span style='color:#5ce08a'>●</span> ")
-             + (ru ? QStringLiteral("слежение") : QStringLiteral("following"));
+        sync = QStringLiteral("<span style='color:#5ce08a'>●</span> ") + uiText("слежение", "following");
         if (doc->liveFramesRead() > 0)
-            sync += (ru ? QStringLiteral(": %1 кадр. от ядра") : QStringLiteral(": %1 frames from the kernel"))
-                        .arg(doc->liveFramesRead());
+            sync += uiText(": %1 кадр. от ядра", ": %1 frames from the kernel").arg(doc->liveFramesRead());
     } else {
-#ifdef TMC_FV_COMMON_ABOUT
-        const bool ru = tmci18n::russian();
-#else
-        const bool ru = true;
-#endif
-        sync = QStringLiteral("<span style='color:#ff6b6b'>●</span> ")
-             + (ru ? QStringLiteral("слежение выкл.") : QStringLiteral("following off"));
+        sync = QStringLiteral("<span style='color:#ff6b6b'>●</span> ") + uiText("слежение выкл.", "following off");
     }
-    m_stSync->setText(sync);
+    m_stSync->setText(tmcskin::css(sync));
     const QString be = p->view()->backendName();
     m_stBackend->setText(be.isEmpty() ? QString()
-                                      : QStringLiteral("%1 · %2 к/с").arg(be).arg(p->view()->fps(), 0, 'f', 0));
+                                      : uiText("%1 · %2 к/с", "%1 · %2 fps").arg(be).arg(p->view()->fps(), 0, 'f', 0));
 }
 
 void MainWindow::updateLevels()
@@ -912,20 +1218,24 @@ void MainWindow::updateWindowMenu()
 
 // --- Файлы ---------------------------------------------------------------------
 
-FieldPane *MainWindow::openFile(const QString &path)
+std::shared_ptr<FieldDocument> MainWindow::findDocument(const QString &path) const
 {
-    const QString abs = QFileInfo(path).absoluteFilePath();
     for (QMdiSubWindow *w : m_mdi->subWindowList()) {
         auto *p = qobject_cast<FieldPane *>(w->widget());
-        if (p && QFileInfo(p->document()->path()) == QFileInfo(abs)) {
-            m_mdi->setActiveSubWindow(w);
-            return p;
-        }
+        if (!p)
+            continue;
+        std::vector<std::shared_ptr<FieldDocument>> docs{p->document()};
+        if (const auto d = std::dynamic_pointer_cast<DifferenceDocument>(p->document()))
+            docs = {d->first(), d->second()};
+        for (const auto &d : docs)
+            if (QFileInfo(d->path()) == QFileInfo(path))
+                return d;
     }
-    // Файл ещё не открыт ни в одном окне — новый документ и окно с сохранёнными настройками.
-    auto doc = std::make_shared<FieldDocument>();
-    doc->open(abs);
-    auto *pane = new FieldPane(doc, ViewSettings::load());
+    return nullptr;
+}
+
+void MainWindow::addPane(FieldPane *pane)
+{
     QMdiSubWindow *sub = m_mdi->addSubWindow(pane);
     sub->setWindowTitle(pane->title());
     sub->setWindowIcon(appIcon());
@@ -936,9 +1246,237 @@ FieldPane *MainWindow::openFile(const QString &path)
         sub->show();
     m_mdi->setActiveSubWindow(sub);
     connectPane(pane);
-    addRecent(abs);
     updateActions();
     updateStatus();
+}
+
+FieldPane *MainWindow::openDifference(FieldPane *pane, const QString &path)
+{
+    const QString abs = QFileInfo(path).absoluteFilePath();
+    const std::shared_ptr<FieldDocument> a = pane->document();
+    std::shared_ptr<FieldDocument> b = findDocument(abs);
+    if (!b) {
+        b = std::make_shared<FieldDocument>();
+        b->open(abs);
+    }
+    for (QMdiSubWindow *w : m_mdi->subWindowList()) {
+        auto *p = qobject_cast<FieldPane *>(w->widget());
+        const auto d = p ? std::dynamic_pointer_cast<DifferenceDocument>(p->document()) : nullptr;
+        if (d && d->first() == a && d->second() == b) {
+            m_mdi->setActiveSubWindow(w);
+            return p;
+        }
+    }
+    // Вид — как у окна A; пределы шкалы свои: разность обычно намного слабее поля.
+    ViewSettings s = pane->settings();
+    s.field.zAuto = true;
+    s.field.gain = 1;
+    auto *out = new FieldPane(std::make_shared<DifferenceDocument>(a, b), s);
+    addPane(out);
+    return out;
+}
+
+FieldPane *MainWindow::openMaximum(FieldPane *pane, bool loss)
+{
+    const std::shared_ptr<FieldDocument> source = pane->document();
+    for (QMdiSubWindow *w : m_mdi->subWindowList()) {
+        auto *p = qobject_cast<FieldPane *>(w->widget());
+        const auto d = p ? std::dynamic_pointer_cast<MaximumDocument>(p->document()) : nullptr;
+        if (d && d->source() == source && loss == bool(std::dynamic_pointer_cast<LossDocument>(d))) {
+            m_mdi->setActiveSubWindow(w);
+            return p;
+        }
+    }
+    ViewSettings s = pane->settings();
+    s.field.zAuto = true;
+    // У раскрывов поле в разы сильнее, чем там, где импульсы складываются: иначе это место бледное.
+    s.field.gain = source->sensors().empty() || loss ? 1 : 3;
+    s.field.modulus = false;    // значения и так неотрицательны
+    s.field.dim3d = false;      // пятно фокуса читается на плоской карте, вид сверху
+    s.camera.angleX = s.camera.angleY = s.camera.angleZ = 0;
+    std::shared_ptr<FieldDocument> map;
+    if (loss)
+        map = std::make_shared<LossDocument>(source);
+    else
+        map = std::make_shared<MaximumDocument>(source);
+    auto *out = new FieldPane(map, s);
+    out->applyCamera();
+    addPane(out);
+    return out;
+}
+
+#ifdef TMC_FV_CURVES
+FieldPane *MainWindow::openSeries(FieldPane *pane)
+{
+    struct One
+    {
+        QString path;
+        TaskInfo info;
+    };
+    std::vector<One> files;
+    for (const QString &path : seriesFiles(pane->document()->path()))
+        files.push_back({path, taskInfo(path)});
+    // Серия меняет одну величину — ту, что у файлов разная.
+    struct Param
+    {
+        double TaskInfo::*value;
+        QString name;
+    };
+    const Param params[] = {{&TaskInfo::n, uiText("N = %1 м⁻³", "N = %1 m⁻³")}, {&TaskInfo::b, uiText("B = %1 Тл", "B = %1 T")},
+                            {&TaskInfo::nu, uiText("ν = %1 1/с", "ν = %1 1/s")}, {&TaskInfo::eps, QStringLiteral("ε = %1")}};
+    const Param *by = nullptr;
+    for (const Param &p : params) {
+        const auto differs = [&](const One &f) { return std::isfinite(f.info.*p.value) && f.info.*p.value != files.front().info.*p.value; };
+        if (!by && files.size() > 1 && std::isfinite(files.front().info.*p.value) && std::any_of(files.begin(), files.end(), differs))
+            by = &p;
+    }
+    if (files.size() < 2) {
+        QMessageBox::information(this, QStringLiteral("FieldView"),
+                                 uiText("Рядом нет поля других вариантов этого расчёта. Серию создаёт TPL Designer: «Что считать» → «Серия по N, B, ν или eps…»; "
+                                        "нужен вывод ДН (файлы .AMP).",
+                                        "There are no fields of other variants of this calculation here. TPL Designer creates a series: “What to compute” → "
+                                        "“Series over N, B, ν or eps…”; the pattern output (.AMP files) is needed."));
+        return nullptr;
+    }
+    if (by)
+        std::stable_sort(files.begin(), files.end(), [by](const One &a, const One &b) { return a.info.*by->value < b.info.*by->value; });
+    std::vector<VariantField> list;
+    for (const One &f : files)
+        list.push_back({f.path, by ? by->name.arg(f.info.*by->value, 0, 'g', 4) : QFileInfo(f.path).completeBaseName()});
+    ViewSettings s = pane->settings();
+    s.field.zPerFrame = false;      // одна шкала на всю серию
+    s.field.zAuto = true;
+    s.field.dim3d = s.topo.dim3d = false;
+    s.camera.angleX = s.camera.angleY = s.camera.angleZ = 0;
+    auto *out = new FieldPane(std::make_shared<VariantsDocument>(list), s);
+    out->applyCamera();
+    out->setHold(QSettings().value(QStringLiteral("SeriesHold"), 12).toInt());
+    addPane(out);
+    out->setFrame(0);
+    out->setWave(out->document()->hasWave());
+    out->setPlaying(true);
+    return out;
+}
+#endif
+
+void MainWindow::fileDifference()
+{
+    FieldPane *p = activePane();
+    if (!p)
+        return;
+    const QString f = QFileDialog::getOpenFileName(this, QStringLiteral("Вычесть поле из файла"),
+                                                   QFileInfo(p->document()->path()).absolutePath(), kFilter);
+    if (f.isEmpty())
+        return;
+    if (QFileInfo(f) == QFileInfo(p->document()->path())) {
+        QMessageBox::information(this, QStringLiteral("FieldView"), QStringLiteral("Это тот же файл. Выберите файл другого расчёта."));
+        return;
+    }
+    openDifference(p, f);
+}
+
+void MainWindow::setFieldFullScreen(bool on)
+{
+    if (on == m_fullScreen)
+        return;
+    QMdiSubWindow *sub = m_mdi->activeSubWindow();
+    if (on) {
+        m_normalGeometry = saveGeometry();
+        m_normalState = saveState();
+        m_normalStatusBar = !statusBar()->isHidden();
+        m_normalMaximized = !sub || sub->isMaximized();
+        m_fullScreen = true;
+        // Меню сжимается, а не скрывается: у развёрнутого окна поля в нём кнопки, без него область MDI рисует заголовок.
+        menuBar()->setMaximumHeight(0);
+        statusBar()->hide();
+        for (QWidget *w : std::initializer_list<QWidget *>{m_mainBar, m_animBar, m_levelsDock})
+            w->hide();
+        if (sub)
+            sub->showMaximized();
+        showFullScreen();
+        if (!m_fullScreenHint) {
+            m_fullScreenHint = new QLabel(this);
+            m_fullScreenHint->setObjectName(QStringLiteral("fullScreenHint"));
+            m_fullScreenHint->setAttribute(Qt::WA_TransparentForMouseEvents);
+            m_fullScreenHint->setStyleSheet(QStringLiteral("background:%1; color:%2; border:1px solid %3; padding:8px 18px; border-radius:8px;")
+                                                .arg(theme::surface().name(), theme::text().name(), theme::line().name()));
+        }
+        m_fullScreenHint->setText(uiText("Выход из полного экрана — F11 или Esc", "Press F11 or Esc to leave full screen"));
+        m_fullScreenHint->adjustSize();
+        m_fullScreenHint->move((width() - m_fullScreenHint->width()) / 2, 24);
+        m_fullScreenHint->show();
+        m_fullScreenHint->raise();
+        QTimer::singleShot(3000, m_fullScreenHint, &QWidget::hide);
+#ifdef TMC_FV_COMMON_ABOUT
+        // Меню и панели скрыты: такты, графики и сечения — на полоске в углу.
+        QList<QAction *> actions;
+        for (const char *id : {"ID_ANIM_PREV", "ID_ANIM_PLAY", "ID_ANIM_NEXT", "", "ID_FIELD_VALUE", "ID_FIELD_PROFILE", "ID_FIELD_SIGNAL", "", "ID_VIEW_PARAMETERS"})
+            actions << m_actions.value(QLatin1String(id));
+        auto *bar = new FullScreenBar(this, actions);
+        connect(bar, &FullScreenBar::leave, this, [this]() { setFieldFullScreen(false); }, Qt::QueuedConnection);
+        QTimer::singleShot(0, bar, [bar]() { bar->start(); });
+#endif
+    } else {
+        m_fullScreen = false;
+        m_fullScreenHint->hide();
+        if (QWidget *bar = findChild<QWidget *>(QStringLiteral("fullScreenBar"), Qt::FindDirectChildrenOnly))
+            delete bar;
+        menuBar()->setMaximumHeight(QWIDGETSIZE_MAX);
+        statusBar()->setVisible(m_normalStatusBar);
+        showNormal();
+        restoreGeometry(m_normalGeometry);
+        restoreState(m_normalState);
+        if (sub && !m_normalMaximized)
+            sub->showNormal();
+    }
+    m_actions.value(QStringLiteral("ID_VIEW_FULLSCREEN"))->setChecked(on);
+    if (auto *leave = findChild<QAction *>(QStringLiteral("leaveFullScreen")))
+        leave->setEnabled(on);
+}
+
+void MainWindow::followSteps(FieldPane *pane)
+{
+#ifdef TMC_FV_COMMON_ABOUT
+    auto *server = new kernellink::Server(kernellink::fieldServerName(pane->document()->path()), QStringLiteral("NEXT "),
+                                          [this, pane](const QString &next) {
+        QTimer::singleShot(0, pane, [this, pane, next] {
+            FieldPane *shown = openFile(next, &pane->settings());
+            // Такты каждого шага занимают до гигабайта памяти: у старых шагов остаётся последний такт.
+            m_steps.removeAll(pane);
+            m_steps.removeAll(shown);
+            m_steps << pane;
+            while (m_steps.size() > 2)
+                if (FieldPane *old = m_steps.takeFirst())
+                    old->document()->clearHistory();
+        });
+        return QStringLiteral("OK");
+    }, pane);
+    server->name();     // открывает канал
+#else
+    Q_UNUSED(pane);
+#endif
+}
+
+FieldPane *MainWindow::openFile(const QString &path, const ViewSettings *settings)
+{
+    const QString abs = QFileInfo(path).absoluteFilePath();
+    for (QMdiSubWindow *w : m_mdi->subWindowList()) {
+        auto *p = qobject_cast<FieldPane *>(w->widget());
+        if (p && !p->document()->isDifference() && QFileInfo(p->document()->path()) == QFileInfo(abs)) {
+            m_mdi->setActiveSubWindow(w);
+            return p;
+        }
+    }
+    // Файл ещё не открыт ни в одном окне — новый документ и окно с сохранёнными настройками.
+    std::shared_ptr<FieldDocument> doc = findDocument(abs);
+    if (!doc) {
+        doc = std::make_shared<FieldDocument>();
+        doc->open(abs);
+    }
+    auto *pane = new FieldPane(doc, settings ? *settings : ViewSettings::load(ViewSettings::kindOf(abs)));
+    addPane(pane);
+    followSteps(pane);
+    addRecent(abs);
     return pane;
 }
 
@@ -975,6 +1513,8 @@ void MainWindow::updateRecentMenu()
         connect(a, &QAction::triggered, this, [this, f]() { openFile(f); });
     }
     m_recentMenu->setEnabled(!l.isEmpty());
+    if (m_welcome)
+        m_welcome->setFiles(l);
 }
 
 void MainWindow::openLastRecent()
@@ -1002,24 +1542,11 @@ void MainWindow::newWindow()
     m_mdi->setActiveSubWindow(sub);
 }
 
-void MainWindow::dragEnterEvent(QDragEnterEvent *e)
-{
-    if (e->mimeData()->hasUrls())
-        e->acceptProposedAction();
-}
-
-void MainWindow::dropEvent(QDropEvent *e)
-{
-    for (const QUrl &u : e->mimeData()->urls())
-        if (u.isLocalFile())
-            openFile(u.toLocalFile());
-}
-
 void MainWindow::closeEvent(QCloseEvent *e)
 {
     QSettings s;
-    s.setValue(QStringLiteral("TMC_GraphicsOutputFieldFile/INIWND"), saveGeometry());
-    s.setValue(QStringLiteral("TMC_GraphicsOutputFieldFile/WindowState"), saveState());
+    s.setValue(QStringLiteral("TMC_GraphicsOutputFieldFile/INIWND"), m_fullScreen ? m_normalGeometry : saveGeometry());
+    s.setValue(QStringLiteral("TMC_GraphicsOutputFieldFile/WindowState"), m_fullScreen ? m_normalState : saveState());
     m_mdi->closeAllSubWindows();
     QMainWindow::closeEvent(e);
 }
@@ -1095,7 +1622,7 @@ void MainWindow::exportAnimation()
     auto *fmt = new QComboBox;
     fmt->addItem(QStringLiteral("Анимация GIF"));
     fmt->addItem(QStringLiteral("Кадры PNG в папку"));
-    auto *from = new QSpinBox, *to = new QSpinBox, *step = new QSpinBox, *fps = new QSpinBox, *width = new QSpinBox;
+    auto *from = new tmcui::CountBox, *to = new tmcui::CountBox, *step = new tmcui::CountBox, *fps = new tmcui::CountBox, *width = new tmcui::CountBox;
     const int n = p->frameCount();
     from->setRange(1, n);
     to->setRange(1, n);
@@ -1162,7 +1689,11 @@ bool MainWindow::exportFrames(FieldPane *p, const std::vector<int> &frames, cons
     bool ok = true;
     QString err;
     bool opened = false;
-    for (size_t k = 0; k < frames.size(); ++k) {
+    // Бегущая волна серии: у каждого варианта — три периода по 12 кадров.
+    const size_t sub = gif && p->document()->isWave() ? 36 : 1;
+    if (prog)
+        prog->setMaximum(int(frames.size() * sub));
+    for (size_t k = 0; k < frames.size() * sub; ++k) {
         if (prog) {
             prog->setValue(int(k));
             if (prog->wasCanceled()) {
@@ -1171,7 +1702,9 @@ bool MainWindow::exportFrames(FieldPane *p, const std::vector<int> &frames, cons
                 break;
             }
         }
-        p->setFrame(frames[k]);
+        p->setFrame(frames[k / sub]);
+        if (sub > 1)
+            p->advanceWave(1.0 / 12);
         QImage img = p->grabImage();
         if (img.isNull()) {
             ok = false;
@@ -1208,7 +1741,7 @@ bool MainWindow::exportFrames(FieldPane *p, const std::vector<int> &frames, cons
         err = gw.error();
     }
     if (prog)
-        prog->setValue(int(frames.size()));
+        prog->setValue(int(frames.size() * sub));
     p->setFrame(keep);
     if (error)
         *error = err;
@@ -1289,7 +1822,8 @@ void MainWindow::showParameters()
         ctx.xOrigin = h.xMin;
         ctx.yOrigin = h.yMin;
     }
-    ctx.plasma = p->hasPlasma();
+    for (int i = 0; i < kGridTypes; ++i)
+        ctx.medium[i] = p->document()->hasTopology() && p->document()->topology().hasGrid(i);
     ctx.epsAvailable = p->epsAvailable();
     ctx.epsReason = p->epsUnavailableReason();
     ctx.fieldZMin = p->fieldZMin();
@@ -1327,7 +1861,7 @@ void MainWindow::about()
     const QString backend = p ? p->view()->backendName() : QString();
     text->setText(QStringLiteral(
         "<div style='font-size:22px;font-weight:800'>FieldView</div>"
-        "<div style='color:#9fb0c8'>Просмотр полей пакета TMC Suite — версия 2.1</div><br>"
+        "<div style='color:#9fb0c8'>Просмотр полей пакета TMC Suite — версия 2.2</div><br>"
         "Поле, посчитанное ядрами PlanarRT_H и PlanarRT_X, рельефом и картой по тактам,<br>"
         "топология модели, слой ε и плазма (N, Y, B).<br><br>"
         "Вывод — Qt RHI%1 (вместо OpenGL 1.x).<br>"

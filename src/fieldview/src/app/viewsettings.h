@@ -16,6 +16,7 @@
 /// @see https://www.tamic.ru/docs/code/fieldview.html#settings
 #pragma once
 
+#include "colorscale.h"
 #include "palette.h"
 
 #include <QColor>
@@ -46,8 +47,27 @@ struct LayerSettings
     ScaleKind scale = ScaleKind::Auto;
     /// Плавная шкала (256 уровней); `false` — 20 ступеней.
     bool smooth = true;       // bHightColorRezolution («256 уровней»)
+    /// Число ступеней при `smooth` = `false`.
+    int levels = 20;
+    /// Минимум и максимум поменялись цветами.
+    bool reversed = false;
+    /// Имя шкалы общего списка пакета для `ScaleKind::Named`.
+    QString named;
     /// Двадцать цветов уровней пользователя (шкала `Custom`).
     Colors20 custom;          // pscSurfaceColor
+
+    /// @brief Имя выбранной шкалы для списков: `auto`, `levels20` или имя из общего списка пакета.
+    QString scaleId() const;
+    /// @brief Выбирает шкалу по имени из `scaleId()`.
+    void setScaleId(const QString &id);
+    /// @brief Цвет слоя с учётом ступеней и направления.
+    /// @param[in] shown  действующая шкала (не `Auto`)
+    /// @param[in] t      место, 0 — низ, 1 — верх
+    QColor colorAt(ScaleKind shown, double t) const;
+    /// @brief Ступени делает видеокарта (20 ступеней — как в прежних версиях), а не картинка шкалы.
+    bool gpuLevels() const { return !smooth && levels == 20; }
+    /// @brief Картинка шкалы 256 x 1 для видеокарты; ступени — только если их не делает видеокарта.
+    QImage image(ScaleKind shown) const;
 };
 
 /// @brief Настройки слоя поля.
@@ -61,12 +81,22 @@ struct FieldLayerSettings : LayerSettings
     double heightScale = 1.0; // новое: множитель высоты рельефа
     /// Контраст: автоматические пределы делятся на `gain`, 1 … 100.
     double gain = 1.0;        // новое: контраст — авто-пределы делятся на gain (как в мобильной версии)
+    /// Файл фазы `.FAZ`: циклическая шкала +-180° вместо шкалы слоя; на другие файлы не действует.
+    bool phaseCyclic = false;
+    /// Циклическая шкала фазы.
+    colorscale::Choice phase{QStringLiteral("tamic-phase"), false, 0};
+    /// Единицы фазы в файле: 0 — определить по размаху, 1 — градусы, 2 — радианы.
+    int phaseUnits = 0;
+    /// @brief Цвет циклической шкалы фазы; ступени — как у слоя.
+    QColor phaseColor(double t) const;
+    /// @brief Картинка циклической шкалы 256 x 1.
+    QImage phaseImage() const;
 };
 
 /// @brief Настройки слоя eps (и сеток плазмы).
 struct EpsLayerSettings : LayerSettings
 {
-    /// Величина слоя: 0 — eps, 1 — N, 2 — Y, 3 — B.
+    /// Величина слоя (`GridType`): 0 — eps, 1 — N, 2 — Y, 3 — B, 4 — f_p/f, 5 — eps X-волны, 6 — sigma.
     int type = 0;             // nEpsType: 0 — ε, 1 — N, 2 — Y, 3 — B
 };
 
@@ -92,8 +122,12 @@ struct TopologySettings
     ///@}
     /// Показывать контуры плазменных блоков.
     bool plasma = true;       // новое: контуры плазменных блоков X-моды
-    /// Цвета материалов: 0 — eps, 1 — металл, 2 — магнитная стенка, 3 — вход, 4 — поглотитель, 5 — плазма.
-    QColor colors[6];         // ε, металл, магн., вход, поглотитель, плазма
+    /// Цвета материалов: 0 — eps, 1 — металл, 2 — магнитная стенка, 3 — вход, 4 — поглотитель, 5 — плазма, 6 — датчики.
+    QColor colors[7];         // ε, металл, магн., вход, поглотитель, плазма, датчики
+    /// Показывать датчики поля.
+    bool sensors = true;
+    /// Показывать линию отсечки (eps = 0).
+    bool cutoff = true;
 };
 
 /// @brief Окно данных, оси и размерные линии.
@@ -141,6 +175,14 @@ struct CameraSettings
     double zoom = 1.0;                                     // новое: колесо мыши
 };
 
+/// Что записано в файле. Контраст и ручные пределы у каждого вида свои: ×10, удобный для слабой волны,
+/// у амплитуды залил бы белым всё выше десятой доли максимума, а у фазы оставил бы ±18° вместо ±180°.
+enum class FieldKind {
+    Signal,     ///< поле в такте, серия тактов и всё, что считается из них
+    Amplitude,  ///< `.AMP`
+    Phase       ///< `.FAZ`: контраста нет — фаза занимает весь оборот
+};
+
 /// @brief Все настройки вида окна документа.
 ///
 /// Каждое окно хранит свою копию; новое окно берёт сохранённые (`load()`), каждая
@@ -169,13 +211,19 @@ struct ViewSettings
     int propertyPage = 0;          // nPropertyPageInd
     /// Скорость проигрывания тактов, кадров в секунду (1 … 60).
     int speed = 10;                // новое: кадров в секунду при проигрывании тактов
+    /// Вид файла окна: по нему выбираются запомненные контраст и пределы. Сам не сохраняется.
+    FieldKind kind = FieldKind::Signal;
 
     /// @brief Возвращает настройки по умолчанию.
     /// @return Поле — рельеф с заливкой и каркасом, шкала «Авто»; слой eps выключен; топология объёмная.
     static ViewSettings defaults();
     /// @brief Читает сохранённые настройки (нет — по умолчанию; неверные числа заменяются).
+    /// @param[in] kind  вид файла: контраст и пределы шкалы берутся его собственные
     /// @return Настройки.
-    static ViewSettings load();
+    static ViewSettings load(FieldKind kind = FieldKind::Signal);
+    /// @brief Определяет вид файла по расширению.
+    /// @param[in] path  путь к файлу поля
+    static FieldKind kindOf(const QString &path);
     /// @brief Сохраняет настройки в раздел «TMC_GraphicsOutputFieldFile».
     void save() const;
 };

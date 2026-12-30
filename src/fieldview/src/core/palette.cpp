@@ -103,6 +103,8 @@ QVector<QColor> scaleStops(ScaleKind k)
         return {hex("#0a0e16"), hex("#1b2550"), hex("#3a3384"), hex("#7a55d6"), hex("#b07cff"),
                 hex("#34e3c4"), hex("#ffcf5c"), hex("#fff3d6")};
     }
+    if (k == ScaleKind::Rainbow)
+        return {QColor(0, 0, 255), QColor(0, 255, 255), QColor(0, 255, 0), QColor(255, 255, 0), QColor(255, 0, 0)};
     // −max … 0 … +max
     return {hex("#f1e8ff"), hex("#d7bdff"), hex("#9b6cf0"), hex("#4a3590"), hex("#131a28"),
             hex("#0f4f45"), hex("#1a9a83"), hex("#34e3c4"), hex("#c4f7ee")};
@@ -125,6 +127,12 @@ QColor scaleColor(ScaleKind k, double t, const Colors20 &custom)
     const double pos = t * (st.size() - 1);
     const int i = std::min(int(pos), int(st.size()) - 2);
     const double f = pos - i;
+    if (k == ScaleKind::Rainbow) {
+        // Чистые цвета: в OKLab между ними получаются цвета, которых экран не покажет.
+        return QColor::fromRgbF(float(st[i].redF() + (st[i + 1].redF() - st[i].redF()) * f),
+                                float(st[i].greenF() + (st[i + 1].greenF() - st[i].greenF()) * f),
+                                float(st[i].blueF() + (st[i + 1].blueF() - st[i].blueF()) * f));
+    }
     const Lab a = toOklab(st[i]), b = toOklab(st[i + 1]);
     return fromOklab({a.L + (b.L - a.L) * f, a.a + (b.a - a.a) * f, a.b + (b.b - a.b) * f});
 }
@@ -146,6 +154,25 @@ QImage scaleImage(ScaleKind k, const Colors20 &custom, int width)
     return img;
 }
 
+QColor cyclicColor(double t)
+{
+    static const QVector<QColor> st = {hex("#27306e"), hex("#2f8fd0"), hex("#7fe0d0"), hex("#f4f1e4"),
+                                       hex("#f2b45a"), hex("#c24a4f"), hex("#27306e")};
+    const double pos = (t - std::floor(t)) * (st.size() - 1);
+    const int i = std::min(int(pos), int(st.size()) - 2);
+    const double f = pos - i;
+    const Lab a = toOklab(st[i]), b = toOklab(st[i + 1]);
+    return fromOklab({a.L + (b.L - a.L) * f, a.a + (b.a - a.a) * f, a.b + (b.b - a.b) * f});
+}
+
+QImage cyclicImage(int width)
+{
+    QImage img(width, 1, QImage::Format_RGBA8888);
+    for (int x = 0; x < width; ++x)
+        img.setPixelColor(x, 0, cyclicColor(double(x) / (width - 1)));
+    return img;
+}
+
 QColor defaultTopologyColor(int slot)
 {
     switch (slot) {
@@ -154,6 +181,7 @@ QColor defaultTopologyColor(int slot)
     case 3: return hex("#34e3c4");   // порт — accent
     case 4: return hex("#3a4a6b");   // поглотитель — чуть светлее line, чтобы был виден на фоне
     case 5: return hex("#ffcf5c");   // плазма — accent-3
+    case 6: return hex("#ff5fd2");   // датчик поля — в шкалах поля такого цвета нет
     default: return hex("#b07cff");  // диэлектрик — accent-2
     }
 }

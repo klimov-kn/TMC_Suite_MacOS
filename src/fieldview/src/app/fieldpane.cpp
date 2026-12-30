@@ -6,6 +6,8 @@
 /// @see https://www.tamic.ru/docs/code/fieldview.html#pane
 #include "fieldpane.h"
 #include "theme.h"
+#include "uitext.h"
+#include "skin/tmcskin.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -99,7 +101,8 @@ int topoSlot(int type)
     case kTypeInpXRight:
     case kTypeInpYTop:
     case kTypeInpYBot: return 3;
-    case kTypeAbsorber: return 4;
+    case kTypeAbsorber:
+    case kTypeIdeal: return 4;
     case kTypePlasma: return 5;
     default: return 0;
     }
@@ -141,7 +144,7 @@ void drawHaloText(QPainter &p, const QPointF &at, const QString &text, const QCo
     QPainterPath path;
     path.addText(at, font, text);
     p.setRenderHint(QPainter::Antialiasing);
-    p.strokePath(path, QPen(QColor(10, 14, 22, 210), 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.strokePath(path, QPen(tmcskin::color(QColor(10, 14, 22, 210)), 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.fillPath(path, color);
 }
 
@@ -155,6 +158,7 @@ QString unitSuffix(const QString &u) { return u.isEmpty() ? QString() : QStringL
 FieldPane::FieldPane(std::shared_ptr<FieldDocument> doc, const ViewSettings &settings, QWidget *parent)
     : QWidget(parent), m_doc(std::move(doc)), m_s(settings)
 {
+    m_s.kind = ViewSettings::kindOf(m_doc->path());
     setAttribute(Qt::WA_DeleteOnClose);
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(0, 0, 0, 0);
@@ -164,8 +168,14 @@ FieldPane::FieldPane(std::shared_ptr<FieldDocument> doc, const ViewSettings &set
     m_view->setScene(&m_scene);
     m_view->setSprites(&m_sprites);
 
-    m_playTimer.setInterval(std::max(10, 1000 / std::max(1, m_s.speed)));
+    m_playTimer.setInterval(playInterval());
     m_playTimer.setTimerType(Qt::PreciseTimer);   // обычный таймер Windows шагает по 15,6 мс
+    m_waveTimer.setInterval(40);
+    m_waveTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_waveTimer, &QTimer::timeout, this, [this]() {
+        if (m_doc->isWave())
+            advanceWave(0.02);      // период волны — 2 с
+    });
     connect(&m_playTimer, &QTimer::timeout, this, [this]() { stepFrame(1); });
 
     connect(m_doc.get(), &FieldDocument::framesChanged, this, &FieldPane::onFramesChanged);
@@ -202,11 +212,23 @@ FieldPane::FieldPane(std::shared_ptr<FieldDocument> doc, const ViewSettings &set
         m_s.camera.zoom = std::clamp(m_s.camera.zoom * f, 0.05, 50.0);
         settingsChanged(false);
     });
-    connect(m_view, &FieldRhiView::doubleClicked, this, [this]() {
+    connect(m_view, &FieldRhiView::doubleClicked, this, [this](const QPointF &at) {
+        for (const bool field : {true, false})
+            if (scaleRect(field).contains(at)) {
+                Q_EMIT scaleRequested(field, false, QPoint());
+                return;
+            }
         resetZRange();
         reread();
     });
-    connect(m_view, &FieldRhiView::rightClicked, this, &FieldPane::requestParameters);
+    connect(m_view, &FieldRhiView::rightClicked, this, [this](const QPoint &global) {
+        for (const bool field : {true, false})
+            if (scaleRect(field).contains(m_view->mapFromGlobal(global))) {
+                Q_EMIT scaleRequested(field, true, global);
+                return;
+            }
+        Q_EMIT requestParameters(global);
+    });
     connect(m_view, &FieldRhiView::probeRequested, this, [this](const QPointF &px) {
         QVector3D p;
         if (!m_view->pickGround(px, &p) || m_kx <= 0 || m_ky <= 0)
@@ -216,6 +238,16 @@ FieldPane::FieldPane(std::shared_ptr<FieldDocument> doc, const ViewSettings &set
         m_s.probeY = m_yMin + (p.y() / (2.5 * m_ky) + 0.5) * (m_yMax - m_yMin);
         m_s.probe = true;
         settingsChanged(true);
+    });
+    connect(m_view, &FieldRhiView::lineDrawn, this, [this](const QPointF &from, const QPointF &to) {
+        QVector3D a, b;
+        if (!m_view->pickGround(from, &a) || !m_view->pickGround(to, &b) || m_kx <= 0 || m_ky <= 0)
+            return;
+        const auto node = [this](const QVector3D &p) {
+            return GridNode{int(std::lround((m_xMin + (p.x() / (2.5 * m_kx) + 0.5) * (m_xMax - m_xMin)) / m_delta)),
+                            int(std::lround((m_yMin + (p.y() / (2.5 * m_ky) + 0.5) * (m_yMax - m_yMin)) / m_delta))};
+        };
+        setLine(node(a), node(b));
     });
     connect(m_view, &FieldRhiView::backendChanged, this, &FieldPane::statusChanged);
 
@@ -250,6 +282,7 @@ void FieldPane::onFramesChanged()
         m_frame = n - 1;
     if (m_frame < 0)
         m_frame = 0;
+    m_doc->select(m_frame);
     rebuildAll();
     Q_EMIT stateChanged();
 }
@@ -271,12 +304,13 @@ void FieldPane::setFrame(int f)
     if (f == m_frame && m_current)
         return;
     m_frame = f;
-    const double zMin = m_zMin, zMax = m_zMax;
+    m_doc->select(f);
+    const double zMin = m_zMin, zMax = m_zMax, hMin = m_hMin, hMax = m_hMax;
     updateFieldValues();
     // Геометрия и шкала зависят от такта, только если изменились пределы или стоит
     // метка значения — иначе при проигрывании обновляются лишь значения и сведения.
     const bool rangeChanged = zMin != m_zMin || zMax != m_zMax;
-    if (rangeChanged || m_s.probe)
+    if (rangeChanged || hMin != m_hMin || hMax != m_hMax || m_s.probe || m_lineShown)
         updateGeometry();
     updateHud(!rangeChanged);
     updateStatus();
@@ -300,13 +334,43 @@ void FieldPane::setPlaying(bool on)
         m_playTimer.start();
     else
         m_playTimer.stop();
+    if (on && m_doc->isVariants())
+        m_waveTimer.start();
+    else
+        m_waveTimer.stop();
     Q_EMIT stateChanged();
+}
+
+int FieldPane::playInterval() const
+{
+    return m_doc->isVariants() ? m_hold * 1000 : std::max(10, 1000 / std::max(1, m_s.speed));
+}
+
+void FieldPane::setHold(int seconds)
+{
+    m_hold = std::clamp(seconds, 1, 600);
+    m_playTimer.setInterval(playInterval());
+}
+
+void FieldPane::setWave(bool on)
+{
+    m_accValid = false;
+    m_doc->setWave(on);
+}
+
+void FieldPane::advanceWave(double turns)
+{
+    m_doc->advance(turns);
+    updateFieldValues();
+    if (m_s.probe || m_lineShown)
+        updateGeometry();
+    m_view->update();
 }
 
 void FieldPane::setSpeed(int fps)
 {
     m_s.speed = std::clamp(fps, 1, 60);
-    m_playTimer.setInterval(std::max(10, 1000 / m_s.speed));
+    m_playTimer.setInterval(playInterval());
     m_s.save();
 }
 
@@ -442,7 +506,7 @@ double FieldPane::sceneY(double y) const
 double FieldPane::zf(double v) const
 {
     // ZtoGLWinCoord с учётом множителя высоты рельефа.
-    const double h = 2.0 * ((v - m_zMin) / (m_zMax - m_zMin) - 0.5);
+    const double h = 2.0 * ((v - m_hMin) / (m_hMax - m_hMin) - 0.5);
     return h * (m_s.field.dim3d ? m_s.field.heightScale : 1.0);
 }
 
@@ -451,6 +515,7 @@ void FieldPane::updateFieldValues()
     GridLayer &L = m_scene.field;
     const FieldLayerSettings &fs = m_s.field;
     m_current.reset();
+    m_doc->setPhaseUnits(fs.phaseUnits);
     if (m_doc->hasData())
         m_current = m_doc->frame(std::clamp(m_frame, 0, m_doc->frameCount() - 1));
     const int nX = m_scene.nX, nY = m_scene.nY;
@@ -536,15 +601,19 @@ void FieldPane::updateFieldRange()
     // Шкала: «Авто» — «Волна» для знакопеременных, «Свечение» для неотрицательных.
     // Пределы Z: ручные — как заданы (в режиме «Модуль» — симметрично); автоматические:
     // «Модуль» и «Волна» — +-max|v| / gain, «Свечение» — от min(0, vmin) / gain до vmax / gain,
+    // сине-зелёно-красная и шкалы общего списка — как «Волна» для знакопеременных (ноль — середина) и как «Свечение» для неотрицательных,
     // 20 цветов — от vmin / gain до vmax / gain. Вырожденный диапазон расширяется на
     // +-max(1e-6 * |z|, FLT_MIN).
     ScaleKind eff = fs.scale;
     if (fs.modulus)
-        eff = fs.scale == ScaleKind::Custom ? ScaleKind::Custom : ScaleKind::Glow;
+        eff = fs.scale == ScaleKind::Custom || fs.scale == ScaleKind::Rainbow || fs.scale == ScaleKind::Named ? fs.scale : ScaleKind::Glow;
     else if (eff == ScaleKind::Auto)
         eff = (have && s.min >= 0.0) ? ScaleKind::Glow : ScaleKind::Wave;
+    const bool rainbow = eff == ScaleKind::Rainbow || eff == ScaleKind::Named;
+    const bool symmetric = eff == ScaleKind::Wave || (rainbow && have && s.min < 0.0);
     double zmin, zmax;
-    const double g = std::max(1.0, fs.gain);   // контраст (новое), только для авто-пределов
+    // Контраст (новое) — только для авто-пределов и не для фазы: она занимает весь оборот.
+    const double g = isPhaseFile() ? 1.0 : std::max(1.0, fs.gain);
     if (!fs.zAuto) {
         zmin = std::min(fs.zMin, fs.zMax);
         zmax = std::max(fs.zMin, fs.zMax);
@@ -557,17 +626,17 @@ void FieldPane::updateFieldRange()
         zmax = 1.0;
     } else if (s.maxAbs < double(FLT_MIN)) {
         // Поле всюду ноль (волна ещё не дошла): пределы ±1, чтобы шкала читалась.
-        zmin = fs.modulus || eff == ScaleKind::Wave ? -1.0 : 0.0;
+        zmin = fs.modulus || eff == ScaleKind::Wave || rainbow ? -1.0 : 0.0;
         zmax = 1.0;
     } else if (fs.modulus) {
         // bDrawFieldModulFlag: dZmax = max|v|, dZmin = −dZmax.
         zmax = std::max(s.maxAbs / g, double(FLT_MIN));
         zmin = -zmax;
-    } else if (eff == ScaleKind::Wave) {
+    } else if (symmetric) {
         // «Волна» симметрична: ноль — тёмный (оформление пакета).
         zmax = std::max(s.maxAbs / g, double(FLT_MIN));
         zmin = -zmax;
-    } else if (eff == ScaleKind::Glow) {
+    } else if (eff == ScaleKind::Glow || rainbow) {
         zmin = std::min(0.0, s.min) / g;
         zmax = s.max / g;
     } else {
@@ -586,25 +655,54 @@ void FieldPane::updateFieldRange()
         fs.zMin = zmin;
         fs.zMax = zmax;
     }
+    // Фаза: пределы — ровно один оборот, лишние обороты убирает шейдер.
+    m_phasePeriod = m_phaseTurn = 0;
+    if (isPhaseFile())
+        m_phaseTurn = m_doc->knownTurn() > 0 ? m_doc->knownTurn() : phaseTurn(fs.phaseUnits, have ? m_accAbs : 360.0);
+    if (fs.phaseCyclic && m_phaseTurn > 0) {
+        m_phasePeriod = m_phaseTurn;
+        m_zMin = zmin = -m_phasePeriod / 2;
+        m_zMax = zmax = m_phasePeriod / 2;
+    }
     // Нормировка для шейдера: zmin -> h = -1, zmax -> h = +1.
     L.k = float(2.0 / (zmax - zmin));
     L.off = float(-2.0 * zmin / (zmax - zmin) - 1.0);
-    L.colorMode = fs.modulus ? 1 : 0;
-    L.levels = fs.smooth ? 0 : 20;
+    // Высота: пределы шкалы, но не уже размаха поля. Контраст и ручные пределы красят сильнее, а волна видна вся.
+    // Размах — по всему расчёту (как у шкалы), поэтому затухающая волна при проигрывании становится ниже.
+    m_hMin = zmin;
+    m_hMax = zmax;
+    if (have && m_phasePeriod == 0) {
+        m_hMin = std::min(zmin, s.min);
+        m_hMax = std::max(zmax, s.max);
+        if (zmin == -zmax) {        // ноль остаётся посередине
+            m_hMax = std::max(m_hMax, -m_hMin);
+            m_hMin = -m_hMax;
+        }
+    }
+    L.hk = float(2.0 / (m_hMax - m_hMin));
+    L.hoff = float(-2.0 * m_hMin / (m_hMax - m_hMin) - 1.0);
+    L.colorMode = m_phasePeriod > 0 ? 2 : fs.modulus ? 1 : 0;
+    L.levels = fs.gpuLevels() ? 20 : 0;
     L.surface = fs.surface;
     L.line = fs.line;
     L.dim3d = fs.dim3d;
     L.alpha = float(fs.blend / 100.0);
     L.heightScale = float(fs.heightScale);
     // Каркас поверх заливки: в рельефе — линии сетки графиков, на плоской карте — тоньше.
-    L.wireColor = fs.dim3d ? withAlpha(theme::line().lighter(125), 0.9) : withAlpha(theme::line().lighter(150), 0.45);
+    L.wireColor = tmcskin::light() ? withAlpha(theme::textMute(), fs.dim3d ? 0.75 : 0.45)
+                  : fs.dim3d ? withAlpha(theme::line().lighter(125), 0.9) : withAlpha(theme::line().lighter(150), 0.45);
     L.zLift2D = 0.0f;
-    const QImage pal = scaleImage(eff, fs.custom, 256);
+    const QImage pal = m_phasePeriod > 0 ? fs.phaseImage() : fs.image(eff);
     if (pal != L.palette || eff != m_fieldScale) {
         L.palette = pal;
         ++L.paletteVersion;
     }
     m_fieldScale = eff;
+}
+
+bool FieldPane::isPhaseFile() const
+{
+    return QFileInfo(m_doc->path()).suffix().compare(QStringLiteral("FAZ"), Qt::CaseInsensitive) == 0;
 }
 
 bool FieldPane::hasPlasma() const
@@ -614,8 +712,38 @@ bool FieldPane::hasPlasma() const
 
 int FieldPane::effectiveEpsType() const
 {
-    const int t = std::clamp(m_s.eps.type, 0, 3);
-    return (t != 0 && !hasPlasma()) ? 0 : t;
+    const int t = std::clamp(m_s.eps.type, 0, kGridTypes - 1);
+    return m_doc->hasTopology() && m_doc->topology().hasGrid(t) ? t : 0;
+}
+
+QString FieldPane::mediumName() const
+{
+    switch (effectiveEpsType()) {
+    case kGridN: return uiText("N, м⁻³", "N, m⁻³");
+    case kGridY: return QStringLiteral("Y");
+    case kGridB: return uiText("B, Тл", "B, T");
+    case kGridRatio: return QStringLiteral("f_p/f");
+    case kGridWave: return uiText("ε волны", "wave ε");
+    case kGridSigma: return uiText("σ, См/м", "σ, S/m");
+    default: return QStringLiteral("ε");
+    }
+}
+
+QString FieldPane::plasmaNote() const
+{
+    const TopologyFile &t = m_doc->topology();
+    if (!m_doc->topologyMatchesGrid() || !t.hasGrid(kGridRatio) || !(m_scene.eps.visible || m_s.topo.cutoff))
+        return QString();
+    const std::vector<double> &r = t.grid(kGridRatio);
+    double most = 0;
+    for (double v : r)
+        most = std::max(most, v);
+    const double f = t.frequency() / 1e9;
+    QString s = f > 0 ? uiText("плазма: f_p до %1 ГГц при f = %2 ГГц", "plasma: f_p up to %1 GHz at f = %2 GHz").arg(num(most * f), num(f))
+                      : uiText("плазма: f_p/f до %1", "plasma: f_p/f up to %1").arg(num(most));
+    if (m_s.topo.cutoff)
+        s += t.cutoff().empty() ? uiText("; отсечки нет", "; no cutoff") : uiText("; жёлтая линия — отсечка, ε = 0", "; yellow line — cutoff, ε = 0");
+    return s;
 }
 
 bool FieldPane::epsAvailable() const
@@ -693,13 +821,15 @@ void FieldPane::updateEps()
     L.alpha = float(es.blend / 100.0);
     L.k = float(2.0 / (zmax - zmin));             // Z_EpstoGLWinCoord
     L.off = float(-2.0 * zmin / (zmax - zmin) - 1.0);
+    L.hk = L.k;
+    L.hoff = L.off;
     L.colorMode = 0;                              // SetColor_Eps: 10 + z·10
-    L.levels = es.smooth ? 0 : 20;
+    L.levels = es.gpuLevels() ? 20 : 0;
     L.heightScale = 1.0f;
     L.wireColor = withAlpha(theme::textDim(), 0.55);
     L.zLift2D = 0.002f;                           // поверх плоского поля (рисуется после него)
     const ScaleKind eff = es.scale == ScaleKind::Auto ? ScaleKind::Glow : es.scale;
-    const QImage pal = scaleImage(eff, es.custom, 256);
+    const QImage pal = es.image(eff);
     if (pal != L.palette || eff != m_epsScale) {
         L.palette = pal;
         ++L.paletteVersion;
@@ -718,7 +848,7 @@ void FieldPane::updateGeometry()
     const TopologySettings &ts = m_s.topo;
     const PlaceSettings &ps = m_s.place;
     const bool haveGrid = m_scene.nX >= 2 && m_scene.nY >= 2;
-    const QColor axes = ps.axesColor;
+    const QColor axes = tmcskin::current(ps.axesColor);
     const FieldHeader *hdr = m_doc->hasData() ? &m_doc->header(0) : nullptr;
     const double lu = (hdr && hdr->longUnitValue > 0) ? hdr->longUnitValue : 1.0;
     const QString luName = hdr ? hdr->longUnit : QStringLiteral("m");
@@ -746,8 +876,8 @@ void FieldPane::updateGeometry()
         static const double fillAlpha[6] = {0.30, 0.92, 0.85, 0.95, 0.35, 0.30};
         for (const TopQuad &q : quads) {
             const int slot = topoSlot(q.type);
-            const QColor c = withAlpha(ts.colors[slot], a * fillAlpha[slot]);
-            const QColor lc = ts.surface ? outline : withAlpha(ts.colors[slot], a);
+            const QColor c = withAlpha(tmcskin::current(ts.colors[slot]), a * fillAlpha[slot]);
+            const QColor lc = ts.surface ? outline : withAlpha(tmcskin::current(ts.colors[slot]), a);
             QVector3D v[4], t[4], b[4];
             for (int k = 0; k < 4; ++k) {
                 v[k] = P(q.x[k], q.y[k], 0.0);
@@ -782,7 +912,7 @@ void FieldPane::updateGeometry()
         if (ts.input) {
             for (const TopPort &p : ports)
                 m_scene.labels.push_back({P(p.x, p.y, ts.dim3d ? kTopZ3D : kTopZ2D),
-                                          QStringLiteral("Inp %1").arg(p.number), ts.colors[3], 0});
+                                          QStringLiteral("Inp %1").arg(p.number), tmcskin::current(ts.colors[3]), 0});
         }
         // Размеры (DrawSize2/DrawSize3).
         if (ts.sizeBlock || ts.sizeLinkList) {
@@ -820,9 +950,9 @@ void FieldPane::updateGeometry()
             arrowXY(P(xc, m_yMax, z0), P(xc - 0.02 * dx, m_yMax - 0.04 * dy, z0), P(xc + 0.02 * dx, m_yMax - 0.04 * dy, z0));
             g.line(P(xc, yc, z0), P(m_xMax, yc, z0), axes);
             arrowXY(P(m_xMax, yc, z0), P(m_xMax - 0.04 * dx, yc - 0.02 * dy, z0), P(m_xMax - 0.04 * dx, yc + 0.02 * dy, z0));
-            const double zt = zf(m_zMax);
+            const double zt = zf(m_hMax);
             g.line(P(xc, yc, z0), P(xc, yc, zt), axes);
-            arrowXY(P(xc, yc, zt), P(xc - 0.02 * dx, yc, zf((1 - 0.04) * m_zMax)), P(xc + 0.02 * dx, yc, zf((1 - 0.04) * m_zMax)));
+            arrowXY(P(xc, yc, zt), P(xc - 0.02 * dx, yc, zf((1 - 0.04) * m_hMax)), P(xc + 0.02 * dx, yc, zf((1 - 0.04) * m_hMax)));
             m_scene.labels.push_back({P(m_xMax, yc, z0), QStringLiteral("X"), axes, 0});
             m_scene.labels.push_back({P(xc, m_yMax, z0), QStringLiteral("Y"), axes, 0});
             m_scene.labels.push_back({P(xc, yc, zt), QStringLiteral("Z"), axes, 0});
@@ -850,23 +980,30 @@ void FieldPane::updateGeometry()
         // --- Шкала Z поля (DrawAxiesSizeZField) и ε (DrawAxiesSizeZEps).
         // Вертикальная шкала Z у левого края окна: от -zMax до zMax, подписи пределов слоя.
         const auto zAxis = [&](double y, const QString &prefix, double lo, double hi) {
-            g.line(P(m_xMin, y, zf(-m_zMax)), P(m_xMin, y, zf(m_zMax)), axes);
-            arrowXY(P(m_xMin, y, zf(m_zMax)), P(m_xMin - 0.02 * dx, y, zf((1 - 0.04) * m_zMax)), P(m_xMin + 0.02 * dx, y, zf((1 - 0.04) * m_zMax)));
-            arrowXY(P(m_xMin, y, zf(-m_zMax)), P(m_xMin - 0.02 * dx, y, zf(-(1 - 0.04) * m_zMax)), P(m_xMin + 0.02 * dx, y, zf(-(1 - 0.04) * m_zMax)));
-            m_scene.labels.push_back({P(m_xMin, y, zf(m_zMin)), prefix + num(lo), axes, 2});
-            m_scene.labels.push_back({P(m_xMin, y, zf(m_zMax)), prefix + num(hi), axes, 2});
+            g.line(P(m_xMin, y, zf(-m_hMax)), P(m_xMin, y, zf(m_hMax)), axes);
+            arrowXY(P(m_xMin, y, zf(m_hMax)), P(m_xMin - 0.02 * dx, y, zf((1 - 0.04) * m_hMax)), P(m_xMin + 0.02 * dx, y, zf((1 - 0.04) * m_hMax)));
+            arrowXY(P(m_xMin, y, zf(-m_hMax)), P(m_xMin - 0.02 * dx, y, zf(-(1 - 0.04) * m_hMax)), P(m_xMin + 0.02 * dx, y, zf(-(1 - 0.04) * m_hMax)));
+            m_scene.labels.push_back({P(m_xMin, y, zf(m_hMin)), prefix + num(lo), axes, 2});
+            m_scene.labels.push_back({P(m_xMin, y, zf(m_hMax)), prefix + num(hi), axes, 2});
         };
         if (m_s.field.drawZSize)
-            zAxis(m_yMin, m_s.eps.drawZSize ? QStringLiteral("Field ") : QString(), m_zMin, m_zMax);
+            zAxis(m_yMin, m_s.eps.drawZSize ? QStringLiteral("Field ") : QString(), m_hMin, m_hMax);
         if (m_s.eps.drawZSize) {
             // Н-35: у сеток N/Y/B подпись — их имя и единицы, а не «Eps».
-            static const char *prefix[] = {"Eps ", "N, м⁻³ ", "Y ", "B, Тл "};
-            zAxis(m_yMax, m_s.field.drawZSize || effectiveEpsType() != 0 ? QString::fromUtf8(prefix[effectiveEpsType()]) : QString(),
+            const int type = effectiveEpsType();
+            zAxis(m_yMax, type != 0 ? mediumName() + QLatin1Char(' ') : m_s.field.drawZSize ? QStringLiteral("Eps ") : QString(),
                   m_eMin, m_eMax);
         }
 
         // --- Значение в точке (Field → Value: DrawFieldCursore).
         m_probeOk = false;
+        if (m_s.probe && m_s.probeX == 0 && m_s.probeY == 0) {
+            // Показ точки запоминается между запусками, а место — нет: точка ещё не поставлена, она — в середине.
+            m_s.probeX = (m_xMin + m_xMax) / 2;
+            m_s.probeY = (m_yMin + m_yMax) / 2;
+        }
+        m_probeNode = {std::clamp(int(std::lround(m_s.probeX / m_delta)), 0, m_nX1 - 1),
+                       std::clamp(int(std::lround(m_s.probeY / m_delta)), 0, m_nY1 - 1)};
         if (m_s.probe && m_scene.field.values) {
             double &px = m_s.probeX, &py = m_s.probeY;
             const int nX = m_scene.nX, nY = m_scene.nY;
@@ -884,13 +1021,14 @@ void FieldPane::updateGeometry()
             const int iF = m_i0 + is * m_strideY;
             px = jF * m_delta;
             py = iF * m_delta;
+            m_probeNode = {jF, iF};
             const auto nodePos = [&](int j, int i) {
                 j = std::clamp(j, 0, nX - 1);
                 i = std::clamp(i, 0, nY - 1);
                 const float v = (*m_scene.field.values)[size_t(i) * size_t(nX) + size_t(j)];
                 const double x = m_scene.x0 + m_scene.sx * j / double(nX - 1);
                 const double y = m_scene.y0 + m_scene.sy * i / double(nY - 1);
-                const double z = m_s.field.dim3d && std::isfinite(v) ? zf(v) : 0.0;
+                const double z = m_s.field.dim3d && std::isfinite(v) ? zf(m_phasePeriod > 0 ? std::remainder(double(v), m_phasePeriod) : v) : 0.0;
                 return QVector3D(float(x), float(y), float(z + 0.012));
             };
             // Метка — ромб на четырёх соседних узлах и вертикальный штрих над узлом.
@@ -914,13 +1052,133 @@ void FieldPane::updateGeometry()
                 m_probeValue = (*ex)[idx];
             else if (m_current && idx < m_current->values.size())
                 m_probeValue = m_current->values[idx];
+            if (m_phasePeriod > 0)   // число — в тех же пределах, что и шкала
+                m_probeValue = std::remainder(m_probeValue, m_phasePeriod);
             m_probeOk = true;
-            m_scene.labels.push_back({top, num(m_probeValue), theme::accent3(), 0});
+            QString label = num(m_probeValue);
+            if (m_scene.eps.visible)
+                label += QStringLiteral("  ·  ") + mediumName() + QStringLiteral(" = ")
+                         + num(m_doc->topology().grid(effectiveEpsType())[idx]);
+            m_scene.labels.push_back({top, label, theme::accent3(), 0});
         }
+        if (m_lineShown && m_current)
+            addLineGeometry();
     }
     ++m_scene.geometryVersion;
     drawLabelsSprite();
     m_view->update();
+}
+
+void FieldPane::addLineGeometry()
+{
+    const std::vector<LinePoint> line = lineValues();
+    if (line.size() < 2)
+        return;
+    Geo g{&m_scene.triangles, &m_scene.lines};
+    const double lift = m_s.field.dim3d ? 0.012 : 0.035;   // в 2D — над контурами топологии
+    const auto at = [&](const LinePoint &p) {
+        double z = 0;
+        if (m_s.field.dim3d && std::isfinite(p.value)) {
+            const double most = m_s.field.heightScale * 1.0001;
+            z = std::clamp(zf(m_phasePeriod > 0 ? std::remainder(p.value, m_phasePeriod) : p.value), -most, most);
+        }
+        return QVector3D(float(sceneX(p.x)), float(sceneY(p.y)), float(z + lift));
+    };
+    const double eps = 1e-6 * m_delta;
+    const auto shown = [&](const LinePoint &p) {
+        return p.x >= m_xMin - eps && p.x <= m_xMax + eps && p.y >= m_yMin - eps && p.y <= m_yMax + eps;
+    };
+    // Тёмная полоска со светлыми краями видна на любой шкале; отрезок в одну точку на поле теряется.
+    const QVector3D from = at(line.front()), to = at(line.back());
+    QVector3D side(from.y() - to.y(), to.x() - from.x(), 0);
+    side = side.normalized() * 0.014f;
+    const size_t step = std::max<size_t>(1, line.size() / 600);
+    const LinePoint *last = nullptr;
+    for (size_t k = 0; k < line.size(); k = k + 1 == line.size() ? k + 1 : std::min(k + step, line.size() - 1)) {
+        const LinePoint &p = line[k];
+        if (!shown(p)) {
+            last = nullptr;
+            continue;
+        }
+        if (last) {
+            const QVector3D a = at(*last), b = at(p);
+            g.quad(a - side, b - side, b + side, a + side, theme::bg());
+            g.line(a - side, b - side, theme::text());
+            g.line(a + side, b + side, theme::text());
+        }
+        last = &p;
+    }
+    if (shown(line.front()))
+        m_scene.labels.push_back({from, QStringLiteral("A"), theme::text(), 2});
+    if (shown(line.back()))
+        m_scene.labels.push_back({to, QStringLiteral("B"), theme::text(), 0});
+}
+
+std::vector<LinePoint> FieldPane::lineValues() const
+{
+    if (!m_current || m_current->values.empty())
+        return {};
+    const FieldHeader &h = m_current->header;
+    const auto inside = [&](GridNode n) { return GridNode{std::clamp(n.j, 0, h.nX - 1), std::clamp(n.i, 0, h.nY - 1)}; };
+    const std::vector<double> *exact = m_doc->exactValues(m_frame);
+    return fieldAlongLine([&](size_t k) { return exact && k < exact->size() ? (*exact)[k] : double(m_current->values[k]); },
+                          h.nX, m_delta, inside(m_lineA), inside(m_lineB), m_phaseTurn);
+}
+
+void FieldPane::setLineShown(bool on)
+{
+    m_lineShown = on;
+    m_view->setLineDrawing(on);
+    if (on && m_lineA == m_lineB) {
+        setLineAlong(true);
+        return;
+    }
+    updateGeometry();
+    updateStatus();
+}
+
+void FieldPane::setLine(GridNode a, GridNode b)
+{
+    for (GridNode *n : {&a, &b}) {
+        n->j = std::clamp(n->j, 0, std::max(0, m_nX1 - 1));
+        n->i = std::clamp(n->i, 0, std::max(0, m_nY1 - 1));
+    }
+    if (a == b)
+        return;
+    m_lineA = a;
+    m_lineB = b;
+    updateGeometry();
+    updateStatus();
+}
+
+void FieldPane::setLineAlong(bool alongX)
+{
+    const int j1 = m_j0 + std::max(0, m_scene.nX - 1) * m_strideX, i1 = m_i0 + std::max(0, m_scene.nY - 1) * m_strideY;
+    GridNode middle{(m_lineA.j + m_lineB.j) / 2, (m_lineA.i + m_lineB.i) / 2};
+    if (m_lineA == m_lineB || middle.j < m_j0 || middle.j > j1 || middle.i < m_i0 || middle.i > i1)
+        middle = {(m_j0 + j1) / 2, (m_i0 + i1) / 2};
+    if (alongX)
+        setLine({m_j0, middle.i}, {j1, middle.i});
+    else
+        setLine({middle.j, m_i0}, {middle.j, i1});
+}
+
+void FieldPane::setProbeNode(GridNode n)
+{
+    m_s.probeX = n.j * m_delta;
+    m_s.probeY = n.i * m_delta;
+    m_s.probe = true;
+    settingsChanged(true);
+}
+
+QString FieldPane::valueName() const
+{
+    if (!m_doc->valueName().isEmpty())
+        return m_doc->valueName();
+    const QString delta = m_doc->isDifference() ? QStringLiteral("Δ") : QString();
+    if (m_phaseTurn > 0)
+        return delta + (m_phaseTurn == 360 ? QStringLiteral("φ, °") : uiText("φ, рад", "φ, rad"));
+    return delta + QStringLiteral("E");
 }
 
 // --- Надписи и сведения поверх сцены --------------------------------------------
@@ -929,7 +1187,10 @@ void FieldPane::drawLabelsSprite()
 {
     Sprite &sp = m_sprites[0];
     const QSizeF sz(m_view->width(), m_view->height());
-    if (m_scene.labels.empty() || sz.isEmpty()) {
+    const bool sensors = m_s.topo.sensors && !m_doc->sensors().empty() && m_scene.nX >= 2 && m_scene.nY >= 2;
+    const bool cutoff = m_s.topo.cutoff && m_doc->topologyMatchesGrid() && m_scene.nX >= 2 && m_scene.nY >= 2
+                        && !m_doc->topology().cutoff().empty();
+    if ((m_scene.labels.empty() && !sensors && !cutoff) || sz.isEmpty()) {
         sp.visible = false;
         m_view->update();
         return;
@@ -939,6 +1200,10 @@ void FieldPane::drawLabelsSprite()
     QPainter p(&img);
     QFont f = m_s.place.axesFont;
     const QFontMetricsF fm(f);
+    if (cutoff)
+        drawCutoff(p);
+    if (sensors)
+        drawSensors(p);
     for (const SceneLabel &l : m_scene.labels) {
         QPointF at;
         if (!m_view->project(l.pos, &at))
@@ -959,6 +1224,101 @@ void FieldPane::drawLabelsSprite()
     m_view->update();
 }
 
+void FieldPane::drawCutoff(QPainter &p)
+{
+    // Поверх сцены: объёмные блоки и рельеф линию не закрывают.
+    QPainterPath path;
+    const double eps = 1e-6 * m_delta;
+    for (const TopSegment &s : m_doc->topology().cutoff()) {
+        if (std::min(s.x1, s.x2) < m_xMin - eps || std::max(s.x1, s.x2) > m_xMax + eps
+            || std::min(s.y1, s.y2) < m_yMin - eps || std::max(s.y1, s.y2) > m_yMax + eps)
+            continue;
+        QPointF a, b;
+        if (m_view->project(QVector3D(float(sceneX(s.x1)), float(sceneY(s.y1)), 0.0f), &a)
+            && m_view->project(QVector3D(float(sceneX(s.x2)), float(sceneY(s.y2)), 0.0f), &b)) {
+            path.moveTo(a);
+            path.lineTo(b);
+        }
+    }
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(theme::bg(), 4.5, Qt::SolidLine, Qt::RoundCap));
+    p.drawPath(path);
+    p.setPen(QPen(tmcskin::color(0xffd84d), 2, Qt::SolidLine, Qt::RoundCap));
+    p.drawPath(path);
+}
+
+void FieldPane::drawSensors(QPainter &p)
+{
+    // Координаты датчиков — задания; поле показано от первого узла сетки.
+    const double x0 = m_doc->hasData() ? m_doc->header(0).xMin : m_doc->topology().xMin();
+    const double y0 = m_doc->hasData() ? m_doc->header(0).yMin : m_doc->topology().yMin();
+    const QColor color = tmcskin::current(m_s.topo.colors[6]), edge = theme::bg();
+    const QFont font = m_s.place.axesFont;
+    const double ascent = QFontMetricsF(font).ascent();
+    p.setRenderHint(QPainter::Antialiasing);
+    for (const TopSensor &s : m_doc->sensors()) {
+        QPolygonF at;
+        const double eps = 1e-6 * m_delta;
+        for (size_t k = 0; k < s.x.size(); ++k) {
+            const double x = s.x[k] - x0, y = s.y[k] - y0;
+            QPointF q;
+            if (x >= m_xMin - eps && x <= m_xMax + eps && y >= m_yMin - eps && y <= m_yMax + eps
+                && m_view->project(QVector3D(float(sceneX(x)), float(sceneY(y)), 0.0f), &q))
+                at << q;
+        }
+        if (at.isEmpty())
+            continue;
+        // Тёмная подложка: значок виден на любой шкале.
+        const auto both = [&](double width, const auto &draw) {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(edge, width + 2.5, Qt::SolidLine, Qt::RoundCap));
+            draw();
+            p.setPen(QPen(color, width, Qt::SolidLine, Qt::RoundCap));
+            draw();
+        };
+        QPointF name = at.first() + QPointF(13, 0);
+        if (s.kind == TopSensor::Point) {
+            const QPointF c = at.first();
+            both(2, [&]() {
+                p.drawEllipse(c, 7, 7);
+                for (const QPointF &d : {QPointF(1, 0), QPointF(-1, 0), QPointF(0, 1), QPointF(0, -1)})
+                    p.drawLine(c + 7 * d, c + 11 * d);
+            });
+            p.setPen(QPen(edge, 1));
+            p.setBrush(color);
+            p.drawEllipse(c, 2.5, 2.5);
+        } else if (s.kind == TopSensor::Arc) {
+            // Частые точки слились бы в полосу: между показанными — не меньше 9 точек экрана.
+            QPointF last(-1e6, -1e6);
+            p.setPen(QPen(edge, 1));
+            p.setBrush(color);
+            for (const QPointF &q : at)
+                if (std::hypot(q.x() - last.x(), q.y() - last.y()) >= 9) {
+                    p.drawEllipse(q, 3, 3);
+                    last = q;
+                }
+            name = at[at.size() / 2] + QPointF(8, 0);
+        } else if (at.size() == 2) {
+            const QPointF a = at[0], b = at[1], m = (a + b) / 2;
+            const double len = std::max(1e-6, std::hypot(b.x() - a.x(), b.y() - a.y()));
+            const QPointF along = (b - a) / len;
+            // Положительный поток — вправо от направления «точка 1 — точка 2».
+            const QPointF way(-along.y(), along.x());
+            both(2, [&]() {
+                p.drawLine(a, b);
+                p.drawLine(a - 5 * way, a + 5 * way);
+                p.drawLine(b - 5 * way, b + 5 * way);
+                p.drawLine(m, m + 20 * way);
+                p.drawLine(m + 20 * way, m + 14 * way + 4 * along);
+                p.drawLine(m + 20 * way, m + 14 * way - 4 * along);
+            });
+            name = b + QPointF(9, 0);
+        }
+        drawHaloText(p, QPointF(name.x(), name.y() + ascent / 2 - 1), s.name, color, font);
+    }
+}
+
 void FieldPane::updateHud(bool infoOnly)
 {
     const qreal dpr = m_view->devicePixelRatioF();
@@ -967,43 +1327,57 @@ void FieldPane::updateHud(bool infoOnly)
     {
         Sprite &sp = m_sprites[1];
         sp.visible = false;
+        m_info.clear();
         if (m_doc->hasData() && m_current) {
             const FieldHeader &h = m_current->header;
             const double tu = h.timeUnitValue > 0 ? h.timeUnitValue : 1.0;
             const double lu = h.longUnitValue > 0 ? h.longUnitValue : 1.0;
             QStringList lines;
+            QList<QColor> colors;
+            const auto add = [&](const QString &text, const QColor &color) {
+                lines << text;
+                colors << color;
+            };
             QString name = m_doc->fileName();
-            if (m_scene.eps.visible) {
-                static const char *names[] = {"ε", "N", "Y", "B"};
-                name += QStringLiteral("  ·  ") + QString::fromUtf8(names[effectiveEpsType()]);
-            }
-            lines << QStringLiteral("nT = %1    t = %2 %3").arg(h.nT).arg(num(h.time / tu), h.timeUnit);
+            if (m_scene.eps.visible)
+                name += QStringLiteral("  ·  ") + mediumName();
+            add(QStringLiteral("nT = %1    t = %2 %3").arg(h.nT).arg(num(h.time / tu), h.timeUnit), theme::textDim());
             QString grid = QStringLiteral("%1×%2  ·  Δ = %3 %4").arg(h.nX).arg(h.nY).arg(num(h.delta / lu), h.longUnit);
             if (m_scene.nX != m_nX1 || m_scene.nY != m_nY1)
-                grid += QStringLiteral("  ·  окно %1×%2").arg(m_scene.nX).arg(m_scene.nY);
-            lines << grid;
+                grid += uiText("  ·  окно %1×%2", "  ·  window %1×%2").arg(m_scene.nX).arg(m_scene.nY);
+            add(grid, theme::textMute());
             if (m_doc->frameCount() > 1)
-                lines << QStringLiteral("такт %1 из %2").arg(m_frame + 1).arg(m_doc->frameCount());
+                add((m_doc->isVariants() ? uiText("вариант %1 из %2", "variant %1 of %2") : uiText("такт %1 из %2", "frame %1 of %2")).arg(m_frame + 1).arg(m_doc->frameCount()), theme::accent());
+            if (m_doc->hasWave())
+                add(m_doc->isWave() ? uiText("бегущая волна", "travelling wave") : uiText("амплитуда, волна не движется", "amplitude, the wave does not move"), theme::textDim());
+            if (!m_doc->frameNote(m_frame).isEmpty())
+                add(m_doc->frameNote(m_frame), theme::text());
+            if (const QString note = plasmaNote(); !note.isEmpty())
+                add(note, theme::textDim());
             if (!m_doc->hasTopology())
-                lines << QStringLiteral("топология: ") + m_doc->topologyError();
+                add(uiText("топология: ", "topology: ") + m_doc->topologyError(), theme::warn());
             else if (!m_doc->topologyMatchesGrid())
-                lines << QStringLiteral("топология: ") + m_doc->topologyMismatch();
+                add(uiText("топология: ", "topology: ") + m_doc->topologyMismatch(), theme::warn());
             else if (!m_epsReason.isEmpty())
-                lines << QStringLiteral("слой ε: ") + m_epsReason;
+                add(uiText("слой ε: ", "ε layer: ") + m_epsReason, theme::warn());
             if (m_current->stats.nonFinite > 0)
-                lines << QStringLiteral("значения: %1 узл. nan/inf — в шкалу не входят").arg(m_current->stats.nonFinite);
+                add(uiText("значения: %1 узл. nan/inf — в шкалу не входят", "values: %1 nodes are nan/inf — excluded from the scale")
+                        .arg(m_current->stats.nonFinite), theme::warn());
             if (m_strideX > 1 || m_strideY > 1) {
                 QStringList ax;
                 if (m_strideX > 1)
-                    ax << QStringLiteral("каждый %1-й узел по X").arg(m_strideX);
+                    ax << uiText("каждый %1-й узел по X", "one node in %1 along X").arg(m_strideX);
                 if (m_strideY > 1)
-                    ax << QStringLiteral("каждый %1-й узел по Y").arg(m_strideY);
-                lines << QStringLiteral("значения: показан ") + ax.join(QStringLiteral(", "))
-                             + QStringLiteral(" (окно велико, уменьшите его для всех узлов)");
+                    ax << uiText("каждый %1-й узел по Y", "one node in %1 along Y").arg(m_strideY);
+                add(uiText("значения: показан ", "values: shown ") + ax.join(QStringLiteral(", "))
+                        + uiText(" (окно велико, уменьшите его для всех узлов)", " (the window is large, zoom in to see all nodes)"),
+                    theme::warn());
             }
             // С-59: последнее чтение файла не удалось — показан прежний кадр, причина видна.
             if (!m_doc->error().isEmpty())
-                lines << QStringLiteral("ошибка чтения: ") + m_doc->error() + QStringLiteral(" — показан последний прочитанный кадр");
+                add(uiText("ошибка чтения: ", "read error: ") + m_doc->error()
+                        + uiText(" — показан последний прочитанный кадр", " — the last frame read is shown"), theme::warn());
+            m_info = lines;
             const QFont fTitle = theme::uiFont(14, QFont::DemiBold);
             const QFont fMono = theme::monoFont(12);
             const QFontMetricsF mt(fTitle), mm(fMono);
@@ -1024,10 +1398,7 @@ void FieldPane::updateHud(bool infoOnly)
             y += mt.descent() + 4;
             p.setFont(fMono);
             for (int i = 0; i < lines.size(); ++i) {
-                const bool tact = lines[i].startsWith(QStringLiteral("такт"));
-                const bool note = lines[i].startsWith(QStringLiteral("топология")) || lines[i].startsWith(QStringLiteral("слой"))
-                                  || lines[i].startsWith(QStringLiteral("значения")) || lines[i].startsWith(QStringLiteral("ошибка"));
-                p.setPen(i == 0 ? theme::textDim() : tact ? theme::accent() : note ? theme::warn() : theme::textMute());
+                p.setPen(colors[i]);
                 p.drawText(QPointF(14, y + mm.ascent()), lines[i]);
                 y += mm.height() + 2;
             }
@@ -1044,7 +1415,7 @@ void FieldPane::updateHud(bool infoOnly)
     }
     // --- Шкалы (справа).
     // Шкала справа: полоса цветов (сверху — максимум), подписи max, середины и min.
-    const auto scaleSprite = [&](Sprite &sp, bool show, ScaleKind kind, const Colors20 &custom, int levels,
+    const auto scaleSprite = [&](Sprite &sp, bool show, const std::function<QColor(double)> &color,
                                  bool modulus, double lo, double hi, const QString &unit, double rightEdge) {
         sp.visible = false;
         if (!show)
@@ -1071,10 +1442,7 @@ void FieldPane::updateHud(bool infoOnly)
         const int steps = int(std::ceil(bar.height() * dpr));
         p.setPen(Qt::NoPen);
         for (int k = 0; k < steps; ++k) {
-            double t = 1.0 - (k + 0.5) / steps;   // сверху — максимум
-            if (levels > 1)
-                t = std::min(std::floor(t * (levels - 1)), double(levels - 1)) / (levels - 1);
-            p.setBrush(scaleColor(kind, t, custom));
+            p.setBrush(color(1.0 - (k + 0.5) / steps));   // сверху — максимум
             p.drawRect(QRectF(bar.left(), bar.top() + k / dpr, bar.width(), 1.0 / dpr + 0.01));
         }
         p.setBrush(Qt::NoBrush);
@@ -1096,12 +1464,13 @@ void FieldPane::updateHud(bool infoOnly)
         return sz.width();
     };
     const bool fieldShown = m_scene.field.visible && m_current;
-    const double w1 = scaleSprite(m_sprites[2], fieldShown, m_fieldScale, m_s.field.custom, m_scene.field.levels,
-                                  m_s.field.modulus, m_zMin, m_zMax,
-                                  m_s.field.modulus ? QStringLiteral("|E|") : QStringLiteral("E"), W - 12);
-    static const char *epsUnits[] = {"ε", "N, м⁻³", "Y", "B, Тл"};
-    scaleSprite(m_sprites[3], m_scene.eps.visible, m_epsScale, m_s.eps.custom, m_scene.eps.levels, false, m_eMin,
-                m_eMax, QString::fromUtf8(epsUnits[effectiveEpsType()]), W - 12 - (w1 > 0 ? w1 + 8 : 0));
+    const double w1 = scaleSprite(m_sprites[2], fieldShown, [this](double t) { return fieldColor(t); },
+                                  m_s.field.modulus && m_phasePeriod == 0, m_zMin, m_zMax,
+                                  m_phasePeriod > 0 || !m_doc->valueName().isEmpty() ? valueName()
+                                  : (m_s.field.modulus ? QStringLiteral("|%1E|") : QStringLiteral("%1E"))
+                                        .arg(m_doc->isDifference() ? QStringLiteral("Δ") : QString()), W - 12);
+    scaleSprite(m_sprites[3], m_scene.eps.visible, [this](double t) { return m_s.eps.colorAt(m_epsScale, t); }, false, m_eMin,
+                m_eMax, mediumName(), W - 12 - (w1 > 0 ? w1 + 8 : 0));
 
     // --- Ошибка (как OnDraw: «Error : …»).
     {
@@ -1110,26 +1479,32 @@ void FieldPane::updateHud(bool infoOnly)
         QString msg, hint;
         if (!m_doc->hasData()) {
             const QFileInfo fi(m_doc->path());
-            const QString where = QStringLiteral("%1\nв папке %2").arg(fi.fileName(), QDir::toNativeSeparators(fi.absolutePath()));
-            if (!fi.exists()) {
-                msg = QStringLiteral("Файл поля ещё не создан");
+            const QString reason = m_doc->emptyReason();
+            const QString where = uiText("%1\nв папке %2", "%1\nin folder %2").arg(fi.fileName(), QDir::toNativeSeparators(fi.absolutePath()));
+            if (!reason.isEmpty()) {
+                msg = uiText("Разность не построена", "No difference to show");
+                hint = reason;
+            } else if (!fi.exists()) {
+                msg = uiText("Файл поля ещё не создан", "The field file does not exist yet");
                 hint = where;
             } else {
-                msg = QStringLiteral("Ошибка чтения файла поля");
+                msg = uiText("Ошибка чтения файла поля", "Error reading the field file");
                 hint = (m_doc->error().isEmpty() ? QString() : QStringLiteral("Error : ") + m_doc->error() + QLatin1Char('\n')) + where;
             }
-            if (m_doc->syncEnabled())
-                hint += QStringLiteral("\n\nFieldView следит за файлом и покажет поле, как только ядро его запишет.");
+            if (m_doc->syncEnabled() && reason.isEmpty())
+                hint += uiText("\n\nFieldView следит за файлом и покажет поле, как только ядро его запишет.",
+                               "\n\nFieldView is watching the file and will show the field as soon as the kernel writes it.");
         } else if (!m_current) {
             // С-59: такт серии не прочитан (файл .frames изменён или повреждён).
-            msg = QStringLiteral("Ошибка чтения такта %1").arg(m_frame + 1);
+            msg = uiText("Ошибка чтения такта %1", "Error reading frame %1").arg(m_frame + 1);
             hint = QStringLiteral("Error : ") + m_doc->error();
         } else if (!m_windowError.isEmpty()) {
-            msg = QStringLiteral("Ошибка: ") + m_windowError;
-            hint = QStringLiteral("Уменьшите масштаб (View → Zoom −) или нажмите «Вид по умолчанию» (Ctrl+D).");
+            msg = uiText("Ошибка: ", "Error: ") + m_windowError;
+            hint = uiText("Уменьшите масштаб (View → Zoom −) или нажмите «Вид по умолчанию» (Ctrl+D).",
+                          "Zoom out (View → Zoom −) or press “Default View” (Ctrl+D).");
         } else if (!m_s.field.surface && !m_s.field.line && !m_scene.eps.visible && !(m_doc->hasTopology() && (m_s.topo.line || m_s.topo.surface))) {
-            msg = QStringLiteral("Все слои выключены");
-            hint = QStringLiteral("Включите слой поля: View → Field → Surface (S) или Line (L).");
+            msg = uiText("Все слои выключены", "All layers are off");
+            hint = uiText("Включите слой поля: View → Field → Surface (S) или Line (L).", "Turn on the field layer: View → Field → Surface (S) or Line (L).");
         }
         if (!msg.isEmpty() && W > 0 && H > 0) {
             const QFont f1 = theme::uiFont(18, QFont::Bold), f2 = theme::uiFont(13);
@@ -1164,7 +1539,7 @@ void FieldPane::updateStatus()
     // PutTrace1 / PutStatistics1.
     const FieldHeader *h = m_current ? &m_current->header : (m_doc->hasData() ? &m_doc->header(0) : nullptr);
     if (!h) {
-        m_trace = m_doc->error().isEmpty() ? QStringLiteral("Нет данных") : QStringLiteral("Error : ") + m_doc->error();
+        m_trace = m_doc->error().isEmpty() ? uiText("Нет данных", "No data") : QStringLiteral("Error : ") + m_doc->error();
         m_stats.clear();
         Q_EMIT statusChanged();
         return;
@@ -1174,7 +1549,7 @@ void FieldPane::updateStatus()
     const QString L = h->longUnit;
     if (!m_doc->error().isEmpty()) {
         // С-59: ошибка чтения при показанном прежнем кадре — в строке состояния.
-        m_trace = QStringLiteral("Error : ") + m_doc->error() + QStringLiteral(" (показан последний прочитанный кадр)");
+        m_trace = QStringLiteral("Error : ") + m_doc->error() + uiText(" (показан последний прочитанный кадр)", " (the last frame read is shown)");
     } else if (m_s.probe && m_probeOk) {
         m_trace = QStringLiteral("X = %1 %2; Y = %3 %2; Field = %4;")
                       .arg(num((m_s.probeX + h->xMin) / lu), L, num((m_s.probeY + h->yMin) / lu), num(m_probeValue));
@@ -1187,6 +1562,17 @@ void FieldPane::updateStatus()
     Q_EMIT statusChanged();
 }
 
+QColor FieldPane::fieldColor(double t) const
+{
+    return m_phasePeriod > 0 ? m_s.field.phaseColor(t) : m_s.field.colorAt(m_fieldScale, t);
+}
+
+QRectF FieldPane::scaleRect(bool field) const
+{
+    const Sprite &s = m_sprites[field ? 2 : 3];
+    return s.visible ? s.rect : QRectF();
+}
+
 std::vector<LevelInfo> FieldPane::fieldLevels() const
 {
     // «Value for color level»: значение, с которого начинается каждый из 20 уровней цвета.
@@ -1194,8 +1580,8 @@ std::vector<LevelInfo> FieldPane::fieldLevels() const
     for (int i = 0; i < 20; ++i) {
         const double t = i / 19.0;
         LevelInfo l;
-        l.color = scaleColor(m_fieldScale, t, m_s.field.custom);
-        l.value = m_s.field.modulus ? t * m_zMax : m_zMin + t * (m_zMax - m_zMin);
+        l.color = fieldColor(t);
+        l.value = m_s.field.modulus && m_phasePeriod == 0 ? t * m_zMax : m_zMin + t * (m_zMax - m_zMin);
         out.push_back(l);
     }
     return out;
@@ -1203,7 +1589,7 @@ std::vector<LevelInfo> FieldPane::fieldLevels() const
 
 // --- Команды -------------------------------------------------------------------
 
-void FieldPane::settingsChanged(bool geometryToo)
+void FieldPane::applyCamera()
 {
     CameraParams c = m_view->camera();
     c.angleX = m_s.camera.angleX;
@@ -1214,6 +1600,11 @@ void FieldPane::settingsChanged(bool geometryToo)
     c.transZ = m_s.camera.transZ;
     c.zoom = m_s.camera.zoom;
     m_view->setCamera(c);
+}
+
+void FieldPane::settingsChanged(bool geometryToo)
+{
+    applyCamera();
     if (geometryToo) {
         updateWindow();
         updateFieldValues();
@@ -1224,7 +1615,8 @@ void FieldPane::settingsChanged(bool geometryToo)
         drawLabelsSprite();
     }
     updateStatus();
-    m_s.save();   // WriteIniFile
+    if (!m_doc->isMaximum() && !m_doc->isVariants())    // вид карты сверху — её собственный, обычным окнам он не нужен
+        m_s.save();   // WriteIniFile
     Q_EMIT stateChanged();
 }
 
@@ -1234,11 +1626,13 @@ void FieldPane::applySettings(const ViewSettings &s)
                              || s.place.xMin != m_s.place.xMin || s.place.xMax != m_s.place.xMax
                              || s.place.yMin != m_s.place.yMin || s.place.yMax != m_s.place.yMax
                              || s.field.modulus != m_s.field.modulus || s.field.zAuto != m_s.field.zAuto
-                             || s.field.scale != m_s.field.scale;
+                             || s.field.scale != m_s.field.scale || s.field.named != m_s.field.named;
+    const FieldKind kind = m_s.kind;
     m_s = s;
+    m_s.kind = kind;
     if (zoneChanged)
         m_accValid = false;
-    m_playTimer.setInterval(std::max(10, 1000 / std::max(1, m_s.speed)));
+    m_playTimer.setInterval(playInterval());
     settingsChanged(true);
 }
 
@@ -1260,7 +1654,7 @@ void FieldPane::toggle(bool &flag)
 void FieldPane::setEpsType(int t)
 {
     // OnEpsTypeEps/N/Y/B: выбор величины и включение заливки слоя ε.
-    m_s.eps.type = std::clamp(t, 0, 3);
+    m_s.eps.type = std::clamp(t, 0, kGridTypes - 1);
     m_s.eps.surface = true;
     m_s.eps.zAuto = true;
     settingsChanged(true);
@@ -1388,6 +1782,7 @@ void FieldPane::setDefault()
         d.topo.colors[i] = m_s.topo.colors[i];
     d.speed = m_s.speed;
     d.propertyPage = m_s.propertyPage;
+    d.kind = m_s.kind;
     m_s = d;
     m_accValid = false;
     CameraParams c = m_view->camera();

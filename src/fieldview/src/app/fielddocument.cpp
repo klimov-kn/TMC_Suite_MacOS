@@ -5,6 +5,7 @@
 /// Часть модуля FieldView (слой `app`). Описание класса — в `fielddocument.h`.
 /// @see https://www.tamic.ru/docs/code/fieldview.html#sync
 #include "fielddocument.h"
+#include "uitext.h"
 
 #include <QDir>
 #include <QFile>
@@ -165,9 +166,7 @@ bool FieldDocument::open(const QString &path)
     m_path = QFileInfo(fieldPathForTopology(path)).absoluteFilePath();
     m_isSeries = m_path.endsWith(QLatin1String(".frames"), Qt::CaseInsensitive);
     m_frames.clear();
-    m_cache.clear();
-    m_lru.clear();
-    m_cacheBytes = 0;
+    dropCache();
     m_memBytes = 0;
     m_exact.clear();
     m_exactIndex = -1;
@@ -327,7 +326,7 @@ void FieldDocument::trimHistory()
 
 void FieldDocument::readTopology(bool force)
 {
-    const QString tt = topologyPathFor(m_path);
+    const QString tt = topologyPathFor(topologySource());
     m_topologyPath = tt;
     const QFileInfo fi(tt);
     if (!fi.exists()) {
@@ -335,8 +334,10 @@ void FieldDocument::readTopology(bool force)
         m_hasTopology = false;
         m_topology = TopologyFile();
         m_bounds.clear();
-        m_topologyError = QStringLiteral("нет файла топологии %1").arg(fi.fileName());
-        if (had || force)
+        m_topologyError.clear();
+        const size_t before = m_sensors.size();
+        m_sensors = sensorsFromFiles(tt.chopped(3));
+        if (had || force || before != m_sensors.size())
             Q_EMIT topologyChanged();
         return;
     }
@@ -361,7 +362,17 @@ void FieldDocument::readTopology(bool force)
                                    m_topology.yMin());
         m_boundsDelta = delta;
     }
+    m_sensors = m_topology.sensors();
+    if (m_sensors.empty())
+        m_sensors = sensorsFromFiles(tt.chopped(3));
     Q_EMIT topologyChanged();
+}
+
+QString FieldDocument::topologyError() const
+{
+    if (m_hasTopology || !m_topologyError.isEmpty())
+        return m_topologyError;
+    return uiText("нет файла топологии %1", "no topology file %1").arg(QFileInfo(m_topologyPath).fileName());
 }
 
 QString FieldDocument::topologyMismatch() const
@@ -374,16 +385,16 @@ QString FieldDocument::topologyMismatch() const
     const TopologyFile &t = m_topology;
     QStringList diff;
     if (t.nX() != h.nX || t.nY() != h.nY)
-        diff << QStringLiteral("сетка %1×%2 вместо %3×%4").arg(t.nX()).arg(t.nY()).arg(h.nX).arg(h.nY);
+        diff << uiText("сетка %1×%2 вместо %3×%4", "grid %1×%2 instead of %3×%4").arg(t.nX()).arg(t.nY()).arg(h.nX).arg(h.nY);
     const double d = std::max(std::fabs(h.delta), std::fabs(t.delta()));
     if (!(std::fabs(t.delta() - h.delta) <= 1e-6 * d))
-        diff << QStringLiteral("Delta %1 вместо %2").arg(t.delta(), 0, 'g', 6).arg(h.delta, 0, 'g', 6);
+        diff << uiText("Delta %1 вместо %2", "Delta %1 instead of %2").arg(t.delta(), 0, 'g', 6).arg(h.delta, 0, 'g', 6);
     if (!(std::fabs(t.xMin() - h.xMin) <= 1e-6 * d) || !(std::fabs(t.yMin() - h.yMin) <= 1e-6 * d))
-        diff << QStringLiteral("начало сетки (%1; %2) вместо (%3; %4)")
+        diff << uiText("начало сетки (%1; %2) вместо (%3; %4)", "grid origin (%1; %2) instead of (%3; %4)")
                     .arg(t.xMin(), 0, 'g', 6).arg(t.yMin(), 0, 'g', 6).arg(h.xMin, 0, 'g', 6).arg(h.yMin, 0, 'g', 6);
     if (diff.isEmpty())
         return QString();
-    return QStringLiteral("файл топологии %1 от другого расчёта: %2 — не используется")
+    return uiText("файл топологии %1 от другого расчёта: %2 — не используется", "topology file %1 is from another calculation: %2 — not used")
         .arg(QFileInfo(m_topologyPath).fileName(), diff.join(QStringLiteral(", ")));
 }
 
@@ -402,7 +413,7 @@ std::shared_ptr<const FieldFrame> FieldDocument::frame(int i)
     }
     auto f = std::make_shared<FieldFrame>();
     QString err;
-    if (!m_series.readFrame(s.seriesIndex, f.get(), &err)) {
+    if (!loadFrame(i, f.get(), &err)) {
         setError(err);
         return nullptr;
     }
@@ -431,6 +442,61 @@ const std::vector<double> *FieldDocument::exactValues(int i) const
     return (i == m_exactIndex && !m_exact.empty()) ? &m_exact : nullptr;
 }
 
+bool FieldDocument::loadFrame(int i, FieldFrame *out, QString *error)
+{
+    return m_series.readFrame(m_frames[size_t(i)].seriesIndex, out, error);
+}
+
+void FieldDocument::dropCache()
+{
+    m_cache.clear();
+    m_lru.clear();
+    m_cacheBytes = 0;
+}
+
+bool FieldDocument::readExact(int i, std::vector<double> *out)
+{
+    if (i < 0 || i >= frameCount())
+        return false;
+    if (const std::vector<double> *exact = exactValues(i)) {
+        *out = *exact;
+        return true;
+    }
+    if (m_frames[size_t(i)].seriesIndex >= 0) {
+        FieldFrame f;
+        QString err;
+        if (m_series.readFrame(m_frames[size_t(i)].seriesIndex, &f, &err, out))
+            return true;
+        setError(err);
+        return false;
+    }
+    const auto f = frame(i);
+    if (!f)
+        return false;
+    out->assign(f->values.begin(), f->values.end());
+    return true;
+}
+
+std::vector<double> FieldDocument::nodeHistory(size_t node) const
+{
+    std::vector<double> disk;
+    if (m_isSeries)
+        disk = m_series.readNode(node);
+    std::vector<double> out;
+    out.reserve(m_frames.size());
+    for (size_t k = 0; k < m_frames.size(); ++k) {
+        const Slot &s = m_frames[k];
+        double v = std::nan("");
+        if (int(k) == m_exactIndex && node < m_exact.size())
+            v = m_exact[node];
+        else if (s.mem && node < s.mem->values.size())
+            v = s.mem->values[node];
+        else if (s.seriesIndex >= 0 && size_t(s.seriesIndex) < disk.size())
+            v = disk[size_t(s.seriesIndex)];
+        out.push_back(v);
+    }
+    return out;
+}
 
 bool FieldDocument::totalStats(FieldStats *out) const
 {

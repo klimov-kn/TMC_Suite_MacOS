@@ -5,8 +5,10 @@
 /// Часть модуля FieldView (слой `ui`). Описание класса — в `parametersdialog.h`.
 /// @see https://www.tamic.ru/docs/code/fieldview.html#dialogs
 #include "parametersdialog.h"
+#include "numberinput.h"
 #include "autocolordialog.h"
 #include "theme.h"
+#include "skin/tmcskin.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -72,7 +74,7 @@ double getNum(QLineEdit *e, double fallback)
 /// @return Поле-счётчик.
 QDoubleSpinBox *spin(double lo, double hi, double step, int dec)
 {
-    auto *s = new QDoubleSpinBox;
+    auto *s = new tmcui::NumberBox;
     s->setRange(lo, hi);
     s->setSingleStep(step);
     s->setDecimals(dec);
@@ -96,23 +98,18 @@ QPixmap swatch(const QColor &c)
 }
 
 /// @brief Рисует образец шкалы слева направо (от минимума к максимуму).
-/// @param[in] k       шкала (не `Auto`)
-/// @param[in] custom  20 цветов для `Custom`
-/// @param[in] smooth  `false` — 20 ступеней
+/// @param[in] l       настройки слоя
+/// @param[in] k       действующая шкала (не `Auto`)
 /// @param[in] w       ширина, точек
 /// @param[in] h       высота, точек
 /// @return Картинка образца.
-QPixmap scalePreview(ScaleKind k, const Colors20 &custom, bool smooth, int w = 220, int h = 18)
+QPixmap scalePreview(const LayerSettings &l, ScaleKind k, int w = 220, int h = 18)
 {
     QPixmap pm(w, h);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
-    for (int x = 0; x < w; ++x) {
-        double t = double(x) / (w - 1);
-        if (!smooth)
-            t = std::min(std::floor(t * 19.0), 19.0) / 19.0;
-        p.fillRect(QRectF(x, 0, 1, h), scaleColor(k, t, custom));
-    }
+    for (int x = 0; x < w; ++x)
+        p.fillRect(QRectF(x, 0, 1, h), l.colorAt(k, double(x) / (w - 1)));
     p.setPen(QPen(theme::line(), 1));
     p.setBrush(Qt::NoBrush);
     p.drawRect(QRectF(0.5, 0.5, w - 1, h - 1));
@@ -120,8 +117,8 @@ QPixmap scalePreview(ScaleKind k, const Colors20 &custom, bool smooth, int w = 2
 }
 
 /// Подписи типов блоков на вкладке «Топология» (порядок — как у цветов материалов).
-const char *kTopoNames[6] = {"Диэлектрик (Eps)", "Металл (Metal)", "Магнитная стенка (Magnetic)",
-                             "Вход (Input)", "Поглотитель (Absorber)", "Плазма (новое)"};
+const char *kTopoNames[7] = {"Диэлектрик (Eps)", "Металл (Metal)", "Магнитная стенка (Magnetic)",
+                             "Вход (Input)", "Поглотитель (Absorber)", "Плазма (новое)", "Датчики поля"};
 
 } // namespace
 
@@ -195,7 +192,7 @@ QWidget *ParametersDialog::buildPlace()
     al->addWidget(m_axesColor, 1, 1);
     al->addWidget(m_axesFont, 1, 2);
     connect(m_axesColor, &QPushButton::clicked, this, [this]() {
-        const QColor c = QColorDialog::getColor(m_s.place.axesColor, this, QStringLiteral("Цвет надписей"));
+        const QColor c = QColorDialog::getColor(tmcskin::current(m_s.place.axesColor), this, QStringLiteral("Цвет надписей"));
         if (c.isValid()) {
             m_s.place.axesColor = c;
             refreshSwatches();
@@ -248,7 +245,7 @@ QWidget *ParametersDialog::buildTopology()
     auto *g = new QGridLayout(w);
     auto *flags = new QGroupBox(QStringLiteral("Что показывать и цвета (Draw flags)"));
     auto *fl = new QGridLayout(flags);
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 7; ++i) {
         m_tFlag[i] = new QCheckBox(QString::fromUtf8(kTopoNames[i]));
         m_tSwatch[i] = new QLabel;
         auto *chg = new QPushButton(QStringLiteral("Изменить…"));
@@ -256,7 +253,7 @@ QWidget *ParametersDialog::buildTopology()
         fl->addWidget(m_tSwatch[i], i, 1);
         fl->addWidget(chg, i, 2);
         connect(chg, &QPushButton::clicked, this, [this, i]() {
-            const QColor c = QColorDialog::getColor(m_s.topo.colors[i], this, QString::fromUtf8(kTopoNames[i]));
+            const QColor c = QColorDialog::getColor(tmcskin::current(m_s.topo.colors[i]), this, QString::fromUtf8(kTopoNames[i]));
             if (c.isValid()) {
                 m_s.topo.colors[i] = c;
                 refreshSwatches();
@@ -264,9 +261,9 @@ QWidget *ParametersDialog::buildTopology()
         });
     }
     auto *def = new QPushButton(QStringLiteral("Цвета по умолчанию (Default)"));
-    fl->addWidget(def, 6, 0, 1, 3);
+    fl->addWidget(def, 7, 0, 1, 3);
     connect(def, &QPushButton::clicked, this, [this]() {
-        for (int i = 0; i < 6; ++i)
+        for (int i = 0; i < 7; ++i)
             m_s.topo.colors[i] = defaultTopologyColor(i);
         refreshSwatches();
     });
@@ -290,7 +287,7 @@ QWidget *ParametersDialog::buildTopology()
     auto *sl = new QGridLayout(size);
     m_tSizeBlock = new QCheckBox(QStringLiteral("Блоков (Block)"));
     m_tSizeLink = new QCheckBox(QStringLiteral("Привязки (Link List)"));
-    m_tBlend = new QSpinBox;
+    m_tBlend = new tmcui::CountBox;
     m_tBlend->setRange(0, 100);
     sl->addWidget(m_tSizeBlock, 0, 0, 1, 2);
     sl->addWidget(m_tSizeLink, 1, 0, 1, 2);
@@ -314,7 +311,7 @@ QWidget *ParametersDialog::buildLayer(bool field)
     auto *dimGroup = new QButtonGroup(w);
     dimGroup->addButton(u.d2);
     dimGroup->addButton(u.d3);
-    u.blend = new QSpinBox;
+    u.blend = new tmcui::CountBox;
     u.blend->setRange(0, 100);
     dl->addWidget(u.surface, 0, 0, 1, 2);
     dl->addWidget(u.line, 1, 0, 1, 2);
@@ -334,11 +331,15 @@ QWidget *ParametersDialog::buildLayer(bool field)
     auto *col = new QGroupBox(QStringLiteral("Цвет (Color)"));
     auto *cl = new QGridLayout(col);
     u.scale = new QComboBox;
-    u.scale->addItem(field ? QStringLiteral("Авто: «Волна» или «Свечение»") : QStringLiteral("Авто («Свечение»)"), int(ScaleKind::Auto));
-    u.scale->addItem(QStringLiteral("«Волна» (−max … 0 … +max)"), int(ScaleKind::Wave));
-    u.scale->addItem(QStringLiteral("«Свечение» (0 … max)"), int(ScaleKind::Glow));
-    u.scale->addItem(QStringLiteral("20 цветов уровней (свои)"), int(ScaleKind::Custom));
-    u.smooth = new QCheckBox(QStringLiteral("Плавно, 256 уровней (иначе 20)"));
+    u.scale->addItem(field ? QStringLiteral("Авто: «Волна» или «Свечение»") : QStringLiteral("Авто («Свечение»)"), QStringLiteral("auto"));
+    u.scale->addItem(QStringLiteral("«Волна» (−max … 0 … +max)"), QStringLiteral("tamic-wave"));
+    u.scale->addItem(QStringLiteral("«Свечение» (0 … max)"), QStringLiteral("tamic-glow"));
+    u.scale->addItem(QStringLiteral("Сине-зелёно-красная"), QStringLiteral("cst"));
+    u.scale->addItem(QStringLiteral("20 цветов уровней (свои)"), QStringLiteral("levels20"));
+    for (const colorscale::Scale &s : colorscale::scales(colorscale::Magnitude | colorscale::Signed))
+        if (u.scale->findData(s.id) < 0)
+            u.scale->addItem(s.name, s.id);
+    u.smooth = new QCheckBox(QStringLiteral("Плавно, 256 уровней (иначе ступени)"));
     u.preview = new QLabel;
     auto *levels = new QPushButton(QStringLiteral("Цвета уровней… (Set color)"));
     auto *def = new QPushButton(QStringLiteral("По умолчанию (Default)"));
@@ -347,6 +348,15 @@ QWidget *ParametersDialog::buildLayer(bool field)
     cl->addWidget(u.smooth, 2, 0, 1, 2);
     cl->addWidget(levels, 3, 0);
     cl->addWidget(def, 3, 1);
+    connect(u.scale, &QComboBox::activated, this, [this, field]() {
+        // У шкалы «как в HFSS» обычный вид — ступени.
+        LayerSettings &ls = field ? static_cast<LayerSettings &>(m_s.field) : static_cast<LayerSettings &>(m_s.eps);
+        LayerUi &uu = m_l[field ? 1 : 0];
+        const int n = colorscale::find(uu.scale->currentData().toString(), QString()).levels;
+        ls.levels = n > 1 ? n : 20;
+        uu.smooth->setChecked(n < 2);
+        refreshSwatches();
+    });
     connect(u.scale, &QComboBox::currentIndexChanged, this, &ParametersDialog::refreshSwatches);
     connect(u.smooth, &QCheckBox::toggled, this, &ParametersDialog::refreshSwatches);
     connect(levels, &QPushButton::clicked, this, [this, field]() {
@@ -355,7 +365,7 @@ QWidget *ParametersDialog::buildLayer(bool field)
         if (dlg.exec() == QDialog::Accepted) {
             ls.custom = dlg.colors();
             LayerUi &uu = m_l[field ? 1 : 0];
-            uu.scale->setCurrentIndex(uu.scale->findData(int(ScaleKind::Custom)));
+            uu.scale->setCurrentIndex(uu.scale->findData(QStringLiteral("levels20")));
             refreshSwatches();
         }
     });
@@ -363,8 +373,10 @@ QWidget *ParametersDialog::buildLayer(bool field)
         LayerSettings &ls = field ? static_cast<LayerSettings &>(m_s.field) : static_cast<LayerSettings &>(m_s.eps);
         ls.custom = field ? classicFieldColors() : classicEpsColors();
         LayerUi &uu = m_l[field ? 1 : 0];
-        uu.scale->setCurrentIndex(uu.scale->findData(int(field ? ScaleKind::Auto : ScaleKind::Glow)));
+        uu.scale->setCurrentIndex(uu.scale->findData(field ? QStringLiteral("auto") : QStringLiteral("tamic-glow")));
         uu.smooth->setChecked(true);
+        ls.levels = 20;
+        ls.reversed = false;
         refreshSwatches();
     });
     g->addWidget(col, 0, 1);
@@ -390,14 +402,14 @@ QWidget *ParametersDialog::buildLayer(bool field)
 
     if (!field) {
         auto *type = new QGroupBox(QStringLiteral("Величина (Type)"));
-        auto *tl = new QHBoxLayout(type);
-        const char *names[4] = {"ε (Eps+)", "N — концентрация", "Y — потери", "B — магн. поле"};
+        auto *tl = new QGridLayout(type);
+        const char *names[kGridTypes] = {"ε (Eps+)", "N — концентрация", "Y — потери", "B — магн. поле", "f_p/f", "ε волны при B", "σ — проводимость"};
         auto *grp = new QButtonGroup(w);
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < kGridTypes; ++i) {
             u.type[i] = new QRadioButton(QString::fromUtf8(names[i]));
             grp->addButton(u.type[i]);
-            tl->addWidget(u.type[i]);
-            u.type[i]->setEnabled(i == 0 || m_ctx.plasma);
+            tl->addWidget(u.type[i], i / 4, i % 4);
+            u.type[i]->setEnabled(i == 0 || m_ctx.medium[i]);
         }
         g->addWidget(type, 2, 0, 1, 2);
         if (!m_ctx.epsAvailable) {
@@ -433,8 +445,8 @@ void ParametersDialog::load()
     m_prop->setChecked(p.proportional);
 
     const TopologySettings &t = m_s.topo;
-    const bool flags[6] = {t.eps, t.metal, t.magnetic, t.input, t.absorber, t.plasma};
-    for (int i = 0; i < 6; ++i)
+    const bool flags[7] = {t.eps, t.metal, t.magnetic, t.input, t.absorber, t.plasma, t.sensors};
+    for (int i = 0; i < 7; ++i)
         m_tFlag[i]->setChecked(flags[i]);
     m_tLine->setChecked(t.line);
     m_tSurf->setChecked(t.surface);
@@ -455,12 +467,12 @@ void ParametersDialog::load()
         setNum(u.zMax, k ? m_ctx.fieldZMax : m_ctx.epsZMax);
         u.zSize->setChecked(l.drawZSize);
         u.smooth->setChecked(l.smooth);
-        u.scale->setCurrentIndex(std::max(0, u.scale->findData(int(l.scale))));
+        u.scale->setCurrentIndex(std::max(0, u.scale->findData(l.scaleId())));
     }
     m_l[1].modulus->setChecked(m_s.field.modulus);
     m_l[1].perFrame->setChecked(m_s.field.zPerFrame);
     m_l[1].height->setValue(m_s.field.heightScale);
-    m_l[0].type[std::clamp(m_s.eps.type, 0, 3)]->setChecked(true);
+    m_l[0].type[std::clamp(m_s.eps.type, 0, kGridTypes - 1)]->setChecked(true);
     refreshSwatches();
 }
 
@@ -495,6 +507,7 @@ void ParametersDialog::store()
     t.input = m_tFlag[3]->isChecked();
     t.absorber = m_tFlag[4]->isChecked();
     t.plasma = m_tFlag[5]->isChecked();
+    t.sensors = m_tFlag[6]->isChecked();
     t.line = m_tLine->isChecked();
     t.surface = m_tSurf->isChecked();
     t.dim3d = m_t3d->isChecked();
@@ -516,12 +529,12 @@ void ParametersDialog::store()
             std::swap(l.zMin, l.zMax);
         l.drawZSize = u.zSize->isChecked();
         l.smooth = u.smooth->isChecked();
-        l.scale = ScaleKind(u.scale->currentData().toInt());
+        l.setScaleId(u.scale->currentData().toString());
     }
     m_s.field.modulus = m_l[1].modulus->isChecked();
     m_s.field.zPerFrame = m_l[1].perFrame->isChecked();
     m_s.field.heightScale = m_l[1].height->value();
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < kGridTypes; ++i)
         if (m_l[0].type[i]->isChecked())
             m_s.eps.type = i;
     m_s.propertyPage = m_tabs->currentIndex();
@@ -547,24 +560,23 @@ void ParametersDialog::updateEnables()
 
 void ParametersDialog::refreshSwatches()
 {
-    for (int i = 0; i < 6; ++i)
-        m_tSwatch[i]->setPixmap(swatch(m_s.topo.colors[i]));
+    for (int i = 0; i < 7; ++i)
+        m_tSwatch[i]->setPixmap(swatch(tmcskin::current(m_s.topo.colors[i])));
     QPixmap pm(90, 26);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
     p.setRenderHint(QPainter::Antialiasing);
     p.setFont(m_s.place.axesFont);
-    p.setPen(m_s.place.axesColor);
+    p.setPen(tmcskin::current(m_s.place.axesColor));
     p.drawText(QRectF(0, 0, 90, 26), Qt::AlignCenter, QStringLiteral("Inp 1  12.5"));
     p.end();
     m_axesSample->setPixmap(pm);
     for (int k = 0; k < 2; ++k) {
         LayerUi &u = m_l[k];
-        const LayerSettings &l = k ? static_cast<const LayerSettings &>(m_s.field) : static_cast<const LayerSettings &>(m_s.eps);
-        ScaleKind sk = ScaleKind(u.scale->currentData().toInt());
-        if (sk == ScaleKind::Auto)
-            sk = k ? ScaleKind::Wave : ScaleKind::Glow;
-        u.preview->setPixmap(scalePreview(sk, l.custom, u.smooth->isChecked()));
+        LayerSettings l = k ? static_cast<const LayerSettings &>(m_s.field) : static_cast<const LayerSettings &>(m_s.eps);
+        l.setScaleId(u.scale->currentData().toString());
+        l.smooth = u.smooth->isChecked();
+        u.preview->setPixmap(scalePreview(l, l.scale != ScaleKind::Auto ? l.scale : k ? ScaleKind::Wave : ScaleKind::Glow));
     }
 }
 

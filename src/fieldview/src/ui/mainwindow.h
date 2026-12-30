@@ -33,6 +33,8 @@ class QSpinBox;
 class QTableWidget;
 class QToolBar;
 
+class WelcomePanel;
+
 namespace fieldview {
 
 class FieldDocument;
@@ -62,10 +64,27 @@ public:
     /// активное окно развёрнуто. Файл добавляется в список последних.
     /// @param[in] path  путь к файлу поля, серии или топологии
     /// @return Окно документа (принадлежит области MDI).
-    FieldPane *openFile(const QString &path);
+    FieldPane *openFile(const QString &path, const ViewSettings *settings = nullptr);
+    /// @brief Открывает окно разности: поле окна документа минус поле другого файла.
+    /// @param[in] pane  окно уменьшаемого
+    /// @param[in] path  файл вычитаемого
+    /// @return Окно разности; если оно уже открыто — прежнее.
+    FieldPane *openDifference(FieldPane *pane, const QString &path);
+    /// @brief Сообщает, показано ли поле во весь экран.
+    /// @return `true` — панели, меню и заголовки скрыты.
+    bool fieldFullScreen() const { return m_fullScreen; }
     /// @brief Возвращает активное окно документа (нет активного — последнее открытое).
     /// @return Окно или `nullptr`, если окон нет.
     FieldPane *activePane() const;
+    /// Окно с наибольшим |полем| каждого узла за все такты окна `pane`.
+    /// @param[in] loss  карта поглощаемой мощности вместо карты максимумов
+    FieldPane *openMaximum(FieldPane *pane, bool loss = false);
+#ifdef TMC_FV_CURVES
+    /// @brief Открывает поле всех вариантов серии одним документом: такт — вариант.
+    /// @param[in] pane  окно с полем одного из вариантов
+    /// @return Новое окно; NULL — других вариантов рядом нет
+    FieldPane *openSeries(FieldPane *pane);
+#endif
     /// @brief Возвращает действие команды по идентификатору.
     ///
     /// Действие по ID команды (для проверок и снимков).
@@ -112,12 +131,6 @@ protected:
     /// @brief Сохраняет размер и положение окна и панелей, закрывает окна документов.
     /// @param[in] e  событие закрытия
     void closeEvent(QCloseEvent *e) override;
-    /// @brief Принимает перетаскивание файлов.
-    /// @param[in] e  событие
-    void dragEnterEvent(QDragEnterEvent *e) override;
-    /// @brief Открывает перетащенные локальные файлы.
-    /// @param[in] e  событие
-    void dropEvent(QDropEvent *e) override;
 
 private:
     /// Действие команды над окном документа.
@@ -159,6 +172,8 @@ private:
     /// @brief Обновляет доступность и флажки команд, значки слежения и проигрывания, ползунок тактов.
     void updateActions();
     /// @brief Обновляет строку состояния по активному окну.
+    /// @brief Рисует сцены заново: сменился язык или оформление.
+    void redrawAll();
     void updateStatus();
     /// @brief Заполняет панель «Уровни цвета» (если видна): сверху старший уровень.
     void updateLevels();
@@ -173,6 +188,24 @@ private:
     /// @param[in] pane  окно документа или `nullptr`
     void connectPane(FieldPane *pane);
 
+    /// @brief Находит документ уже открытого файла, в том числе входящего в разность.
+    ///
+    /// У файла поля может быть только один читатель: атрибут ARCHIVE после чтения снимает и ставит он.
+    /// @param[in] path  абсолютный путь
+    /// @return Документ; `nullptr` — файл не открыт.
+    std::shared_ptr<FieldDocument> findDocument(const QString &path) const;
+    /// @brief Показывает окно документа в области MDI и делает его активным.
+    /// @param[in] pane  новое окно документа
+    /// Поле следующего шага: ядро называет файл окну `pane`, которое показывает прошлый шаг.
+    void followSteps(FieldPane *pane);
+    /// Окна пройденных шагов; полная история — у трёх последних.
+    QList<QPointer<FieldPane>> m_steps;
+    void addPane(FieldPane *pane);
+    /// @brief Включает или выключает показ поля во весь экран.
+    /// @param[in] on  `true` — только поле; `false` — прежние размеры, панели и меню
+    void setFieldFullScreen(bool on);
+    /// @brief Команда «Разность с другим расчётом…»: выбор файла и `openDifference()`.
+    void fileDifference();
     /// @brief Команда «Открыть…»: выбор одного или нескольких файлов.
     void fileOpen();
     /// @brief Команда «Сохранить изображение…»: картинка вида в PNG, JPEG или BMP.
@@ -190,6 +223,12 @@ private:
     void pageSetup();
     /// @brief Команда «Параметры…»: окно настроек вида для активного окна документа.
     void showParameters();
+    /// @brief Открывает окно «Свойства шкалы».
+    /// @param[in] p      окно поля
+    /// @param[in] field  `true` — шкала поля, `false` — слоя среды
+    void openScale(FieldPane *p, bool field);
+    /// @brief Меню правой кнопки на шкале: список шкал и «Свойства шкалы…».
+    void scaleMenu(FieldPane *p, bool field, const QPoint &at);
     /// @brief Команда «Новое окно»: ещё одно окно того же документа с его настройками.
     void newWindow();
     /// @brief Команда «О программе»: общее окно пакета или собственное окно FieldView.
@@ -209,6 +248,8 @@ private:
     QList<QAction *> m_paneActions;
     /// Подменю «Последние файлы».
     QMenu *m_recentMenu = nullptr;
+    /// Пустое окно программы: недавние файлы.
+    WelcomePanel *m_welcome = nullptr;
     /// Меню «Окно».
     QMenu *m_windowMenu = nullptr;
     /// Основная панель инструментов.
@@ -223,6 +264,9 @@ private:
     QSpinBox *m_speed = nullptr;
     /// Контраст шкалы поля, 1 … 100.
     QSpinBox *m_gain = nullptr;
+    /// Время показа варианта серии, с; виден только в окне серии.
+    QSpinBox *m_hold = nullptr;
+    QList<QAction *> m_seriesActions;
     /// @name Панели строки состояния
     ///@{
     /// Сообщение, nT и t, слежение, графический интерфейс и кадр/с.
@@ -236,6 +280,17 @@ private:
     QPointer<FieldPane> m_connectedPane;
     /// Принтер (общие параметры страницы для печати и просмотра).
     std::unique_ptr<QPrinter> m_printer;
+    /// Поле показано во весь экран.
+    bool m_fullScreen = false;
+    /// @name Окно до перехода во весь экран
+    ///@{
+    /// Размер и положение; панели.
+    QByteArray m_normalGeometry, m_normalState;
+    /// Показывались строка состояния и окно документа во всю область.
+    bool m_normalStatusBar = true, m_normalMaximized = true;
+    ///@}
+    /// Подсказка, как выйти из полного экрана.
+    QLabel *m_fullScreenHint = nullptr;
     /// Идёт `updateActions()`: сигналы элементов управления не выполняют команды.
     bool m_updating = false;
 };

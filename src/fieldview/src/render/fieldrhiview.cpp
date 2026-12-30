@@ -481,7 +481,9 @@ void FieldRhiView::render(QRhiCommandBuffer *cb)
         g.misc[3] = 1.0f;
         g.color[0] = g.color[1] = g.color[2] = g.color[3] = 1.0f;
         g.extra[0] = (!wire && l.dim3d) ? 0.35f : 0.0f;
-        g.extra[1] = g.extra[2] = g.extra[3] = 0.0f;
+        g.extra[1] = l.hk;
+        g.extra[2] = l.hoff;
+        g.extra[3] = 0.0f;
         if (wire && l.surface) {
             // Каркас поверх заливки — один цвет (у Windows-версии белый 0,8); без заливки —
             // по шкале, как DrawFieldLine.
@@ -628,6 +630,7 @@ void FieldRhiView::mousePressEvent(QMouseEvent *e)
         Q_EMIT probeRequested(e->position());
         m_dragButton = Qt::NoButton;
     }
+    m_drawingLine = m_dragButton == Qt::LeftButton && m_lineDrawing && (e->modifiers() & Qt::ControlModifier);
     e->accept();
 }
 
@@ -639,7 +642,9 @@ void FieldRhiView::mouseMoveEvent(QMouseEvent *e)
     if ((e->position() - m_pressPos).manhattanLength() > 4)
         m_dragged = true;
     m_lastPos = e->position();
-    if (m_dragButton == Qt::LeftButton)
+    if (m_drawingLine)
+        Q_EMIT lineDrawn(m_pressPos, e->position());
+    else if (m_dragButton == Qt::LeftButton)
         Q_EMIT rotateRequested(d.x(), d.y());
     else if (m_dragButton == Qt::RightButton || m_dragButton == Qt::MiddleButton)
         Q_EMIT panRequested(2.0 * d.x() / std::max(1, width()), -2.0 * d.y() / std::max(1, height()));
@@ -655,7 +660,7 @@ void FieldRhiView::mouseReleaseEvent(QMouseEvent *e)
 void FieldRhiView::mouseDoubleClickEvent(QMouseEvent *e)
 {
     if (e->button() == Qt::LeftButton)
-        Q_EMIT doubleClicked();
+        Q_EMIT doubleClicked(e->position());
 }
 
 void FieldRhiView::wheelEvent(QWheelEvent *e)

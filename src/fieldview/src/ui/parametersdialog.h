@@ -8,6 +8,7 @@
 /// @see https://www.tamic.ru/docs/code/fieldview.html#dialogs
 #pragma once
 
+#include "topology.h"
 #include "viewsettings.h"
 
 #include <QDialog>
@@ -43,8 +44,8 @@ struct ParametersContext
     /// Координаты узла (0, 0), м: края окна показываются в координатах задания.
     double xOrigin = 0.0, yOrigin = 0.0;   // #TMCGROFLD_Xmin / Ymin файла
     ///@}
-    /// В топологии есть сетки N, Y, B (доступен выбор величины).
-    bool plasma = false;
+    /// Какие величины слоя среды есть в топологии (`GridType`).
+    bool medium[kGridTypes] = {true};
     /// Слой eps можно показать.
     bool epsAvailable = false;
     /// Почему слой eps недоступен.
@@ -131,9 +132,9 @@ private:
 
     // Topology.
     /// Флажки показа типов блоков (порядок — как у цветов материалов).
-    QCheckBox *m_tFlag[6];
+    QCheckBox *m_tFlag[7];
     /// Образцы цветов материалов.
-    QLabel *m_tSwatch[6];
+    QLabel *m_tSwatch[7];
     /// @name Флажки вкладки «Топология»
     ///@{
     /// Контуры, заливка, размеры блоков, привязки.
@@ -168,7 +169,7 @@ private:
         /// Поля min и max.
         QLineEdit *zMin, *zMax;
         ///@}
-        /// Выбор шкалы (данные элемента — `ScaleKind`).
+        /// Выбор шкалы (данные элемента — `LayerSettings::scaleId()`).
         QComboBox *scale;
         /// Образец шкалы.
         QLabel *preview;
@@ -180,7 +181,7 @@ private:
         /// Высота рельефа (только вкладка «Поле»).
         QDoubleSpinBox *height = nullptr;
         /// Выбор величины eps, N, Y, B (только вкладка eps).
-        QRadioButton *type[4] = {};
+        QRadioButton *type[kGridTypes] = {};
     } m_l[2];
     /// @var ParametersDialog::m_l
     /// Элементы вкладок: [0] — eps, [1] — поле.
