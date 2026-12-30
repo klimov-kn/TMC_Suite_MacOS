@@ -12,7 +12,7 @@
 Перенесены изменения версии для Windows 5.2.
 
 ### Добавлено
-- **Ядра H и X: порт для набора частот (мультиплексор, схема К. Н. Климова).** Если на вход подан набор тонов из файла `.sig` со строкой
+- **Ядра H и X: порт для набора частот (мультиплексор).** Если на вход подан набор тонов из файла `.sig` со строкой
   `#FREQ`, порт согласован на каждой частоте набора сразу. За один прогон S-матрица, поле, датчики и диаграммы получаются такими же,
   как в отдельных расчётах. Отдельного ключа нет: порт включается сам, когда он нужен и когда времени счёта хватает на установление.
   Импульсы и одночастотные задания считаются как раньше, бит в бит.
@@ -66,7 +66,7 @@
 
 The version follows the Windows edition 5.2.
 
-**Added:** the port for a set of frequencies (multiplexer, scheme by K. N. Klimov): with a set of tones from a `.sig` file the port is matched at every
+**Added:** the port for a set of frequencies (multiplexer): with a set of tones from a `.sig` file the port is matched at every
 tone at once and turns on by itself; the ideal absorber `ABSORBER_IDEAL` (reflection below 0.1 % up to 80° from the normal with 8 grid steps);
 field sensors (`SENSOR`, `.sns` files); the whole task is checked before the run, every error comes with the file, the line and advice; `#FREQ`
 lists of any length; light theme; files can be dropped on any window; Smith chart, matching, Z/Y/ABCD, time-domain reflectometry, spectra, resonances,
