@@ -130,7 +130,7 @@ BOOL CPlanRT_HDoc::CreatProc(char * lpszComLine)
 	int i;
 	PROCESS_INFORMATION	piProcInfo;
 	BOOL ii;
-	BOOL bDirFound = FALSE;	// N-10
+	BOOL bDirFound = FALSE;
 
 	piProcInfo.hProcess = NULL;
 
@@ -159,10 +159,10 @@ BOOL CPlanRT_HDoc::CreatProc(char * lpszComLine)
       lpszComLine,       // command line 
       NULL,          // process security attributes 
       NULL,          // primary thread security attributes 
-      FALSE,         // N-10: handles are not inherited (the open .t of the step and others)
+      FALSE,         // handles are not inherited (the open .t of the step and others)
       0,             // creation flags
       NULL,          // use parent's environment
-      bDirFound ? szCurrentDir : NULL,	// N-10: the task folder, if the path has one
+      bDirFound ? szCurrentDir : NULL,	// the task folder, if the path has one
       &siStartInfo,  // STARTUPINFO pointer
       &piProcInfo);  // receives PROCESS_INFORMATION
 	// Демонстрационный режим (/d) запоминает процесс просмотрщика; иначе дескрипторы не нужны.
@@ -278,7 +278,7 @@ void CPlanRT_HDoc::RunStep( void )
 	cRectNode.RunStep();
 	if( cRectNode.IsError() ) 
 	{
-		cRectNode.GetOutput()->PutSmatrixZero( cRectNode.GetTopology().GetBlockList() );	// D-1: zeros in the .s
+		cRectNode.GetOutput()->PutSmatrixZero( cRectNode.GetTopology().GetBlockList() );	// zeros in the .s
 		bIsReadData = FALSE;
 		return;
 	};
@@ -347,7 +347,7 @@ void CPlanRT_HDoc::StopAndWait( void )
 				::DispatchMessage( &msg );
 			};
 		};
-		if( ::GetTickCount() - dwStart > 30000 )	// S-13: the document is not destroyed while its thread works
+		if( ::GetTickCount() - dwStart > 30000 )	// the document is not destroyed while its thread works
 		{
 			PutTrace( "Waiting for the calculation thread to stop..." );
 			dwStart = ::GetTickCount();
@@ -414,7 +414,7 @@ void CPlanRT_HDoc::RunAll1( void )
 	bIsReadData = TRUE;
 
 	int i, n;
-	int nErrStep = 0;		// D-1: steps calculated with an error
+	int nErrStep = 0;		// steps calculated with an error
 	int nSkip = 0, nFirst = nStep;	// шаги с ошибкой в задании: пропускаются, остальные считаются
 	CString csSkip;
 	SetRunWarning( "" );		// the warnings of this run
@@ -465,7 +465,7 @@ void CPlanRT_HDoc::RunAll1( void )
 		cRectNode.ReadData( GetPathName(), nStep );
 		if( cRectNode.IsError() )
 		{
-			// Шаг с ошибкой в задании пропускается; код 1 — в конце. Нули в .s — как при ошибке расчёта (D-1).
+			// Шаг с ошибкой в задании пропускается; код 1 — в конце. Нули в .s — как при ошибке расчёта.
 			if( !TmcTaskStepHasError( nStep ) )
 				ConsolePrint( "ERROR in .tpl (step %d of %d): %s", nStep, n - 1, (LPCTSTR)cRectNode.GetErrorMessage() );	// RUN STATUS
 			int nZero = cRectNode.PutSmatrixZeroSkipped();
@@ -498,9 +498,9 @@ void CPlanRT_HDoc::RunAll1( void )
 		cRectNode.RunStep();
 		if( cRectNode.IsError() )
 		{
-			// D-1: the sweep is not broken off - the S-matrix of this step is zeros in the .s, the message goes to
+			// the sweep is not broken off - the S-matrix of this step is zeros in the .s, the message goes to
 			// the console and the status line, the next step is calculated; the code 2 at the end.
-			// Old: ConsolePrint(...); SetRunExitCode( TMC_EXIT_CALC_ERROR ); bIsReadData = FALSE; return;
+			// 
 			int nZero = cRectNode.GetOutput()->PutSmatrixZero( cRectNode.GetTopology().GetBlockList() );
 			ConsolePrint( "ERROR in calculation (step %d of %d, %lg %s): %s%s", nStep, n - 1,	// RUN STATUS
 				cRectNode.GetParam().rFreq/cRectNode.GetParam().rFreqUnit, (LPCTSTR)cRectNode.GetParam().csFreqUnit,
@@ -561,7 +561,7 @@ void CPlanRT_HDoc::RunAll1( void )
 		return;
 	};
 	// Итог: были шаги с ошибкой — код 2 и перечень первых 10 таких шагов; иначе код 0.
-	if( nErrStep > 0 )	// D-1: all steps are done, some with an error
+	if( nErrStep > 0 )	// all steps are done, some with an error
 	{
 		csBuf.Format( "Calculated with errors at %d step(s): %s%s - the S-matrix there is zeros. First: %s",
 			nErrStep, (LPCTSTR)csErrSteps, ( nErrStep > 10 ) ? ", ..." : "", (LPCTSTR)csErrFirst );
@@ -691,7 +691,7 @@ BOOL CPlanRT_HDoc::RunViewerField()
 BOOL CPlanRT_HDoc::RunViewerSmatrix()
 {
 	FILE *fd;
-	CString csS = (cRectNode.GetOutput())->csSMatrixWritten;	// AN-11: more than 99 frequencies - name_1.s
+	CString csS = (cRectNode.GetOutput())->csSMatrixWritten;	// more than 99 frequencies - name_1.s
 	if( csS.GetLength() == 0 ) csS = (cRectNode.GetOutput())->csFileNameSMatrix;
 	if( ( fd = fopen( csS, "r") ) == NULL )
 	{

@@ -195,7 +195,7 @@ END_MESSAGE_MAP()
 /////////////////////////////////////////////////////////////////////////////
 // CDialogTtoS message handlers
 
-// S-47: pripisyvat papku dokumenta tolko k otnositelnomu imeni faila (ne k "C:\...", "\\server\...", "{...}")
+// приписывать папку документа только к относительному имени файла (не к "C:\...", "\\server\...", "{...}")
 /// @brief Проверяет, относительное ли имя файла (его нужно дополнить папкой документа).
 /// @param[in] cs имя файла или выражение
 /// @return FALSE — выражение `{...}`, путь с `:` или сетевой путь `\\сервер`; TRUE — иначе.
@@ -235,102 +235,102 @@ INT_PTR CDialogTtoS::DoModal()
 			i = 0;
 		};
 	};
-	if( ( m_SFileName_1.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_1 ) )	// S-47
+	if( ( m_SFileName_1.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_1 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_1);
 		m_SFileName_1 = csBuf;
 	};
-	if( ( m_SFileName_2.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_2 ) )	// S-47
+	if( ( m_SFileName_2.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_2 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_2);
 		m_SFileName_2 = csBuf;
 	};
-	if( ( m_SFileName_3.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_3 ) )	// S-47
+	if( ( m_SFileName_3.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_3 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_3);
 		m_SFileName_3 = csBuf;
 	};
-	if( ( m_SFileName_4.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_4 ) )	// S-47
+	if( ( m_SFileName_4.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_4 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_4);
 		m_SFileName_4 = csBuf;
 	};
-	if( ( m_SFileName_5.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_5 ) )	// S-47
+	if( ( m_SFileName_5.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_5 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_5);
 		m_SFileName_5 = csBuf;
 	};
-	if( ( m_SFileName_6.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_6 ) )	// S-47
+	if( ( m_SFileName_6.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_6 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_6);
 		m_SFileName_6 = csBuf;
 	};
-	if( ( m_SFileName_7.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_7 ) )	// S-47
+	if( ( m_SFileName_7.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_7 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_7);
 		m_SFileName_7 = csBuf;
 	};
-	if( ( m_SFileName_8.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_8 ) )	// S-47
+	if( ( m_SFileName_8.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_8 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_8);
 		m_SFileName_8 = csBuf;
 	};
-	if( ( m_SFileName_9.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_9 ) )	// S-47
+	if( ( m_SFileName_9.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_9 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_9);
 		m_SFileName_9 = csBuf;
 	};
-	if( ( m_SFileName_10.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_10 ) )	// S-47
+	if( ( m_SFileName_10.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_10 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_10);
 		m_SFileName_10 = csBuf;
 	};
-	if( ( m_SFileName_11.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_11 ) )	// S-47
+	if( ( m_SFileName_11.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_11 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_11);
 		m_SFileName_11 = csBuf;
 	};
-	if( ( m_SFileName_12.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_12 ) )	// S-47
+	if( ( m_SFileName_12.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_12 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_12);
 		m_SFileName_12 = csBuf;
 	};
-	if( ( m_SFileName_13.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_13 ) )	// S-47
+	if( ( m_SFileName_13.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_13 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_13);
 		m_SFileName_13 = csBuf;
 	};
-	if( ( m_SFileName_14.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_14 ) )	// S-47
+	if( ( m_SFileName_14.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_14 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_14);
 		m_SFileName_14 = csBuf;
 	};
-	if( ( m_SFileName_15.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_15 ) )	// S-47
+	if( ( m_SFileName_15.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_15 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_15);
 		m_SFileName_15 = csBuf;
 	};
-	if( ( m_SFileName_16.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_16 ) )	// S-47
+	if( ( m_SFileName_16.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_16 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_16);
 		m_SFileName_16 = csBuf;
 	};
-	if( ( m_SFileName_17.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_17 ) )	// S-47
+	if( ( m_SFileName_17.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_17 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_17);
 		m_SFileName_17 = csBuf;
 	};
-	if( ( m_SFileName_18.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_18 ) )	// S-47
+	if( ( m_SFileName_18.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_18 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_18);
 		m_SFileName_18 = csBuf;
 	};
-	if( ( m_SFileName_19.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_19 ) )	// S-47
+	if( ( m_SFileName_19.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_19 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_19);
 		m_SFileName_19 = csBuf;
 	};
-	if( ( m_SFileName_20.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_20 ) )	// S-47
+	if( ( m_SFileName_20.GetLength() != 0 )&&TmcTtoSIsRelative( m_SFileName_20 ) )
 	{
 		csBuf.Format("%s/%s", ch, m_SFileName_20);
 		m_SFileName_20 = csBuf;

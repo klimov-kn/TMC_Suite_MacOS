@@ -1,6 +1,6 @@
 /// @file tmc_win32_posix.h
 /// @brief Win32 API на POSIX: часы, время потока, память, сведения о машине,
-///        командная строка, полный путь, ожидание потоков EPSFAST2.
+///        командная строка, полный путь, ожидание потоков EPSFAST.
 ///
 /// Откуда вызовы: замер времени (`TmcCalcTiming.h`), расчёт на видеокарте (`tmcgpuh.h`,
 /// `tmcgpux.h`), поле в полосах вдоль границы (`FieldIntegrated.cpp`), полный путь задания
@@ -475,7 +475,7 @@ inline DWORD GetFullPathNameA(const char* fileName, DWORD bufLen, char* buf, cha
     return DWORD(out.size());
 }
 
-// --- Потоки EPSFAST2 (заполнение eps блока в несколько потоков) ---------------
+// --- Потоки EPSFAST (заполнение eps блока в несколько потоков) ---------------
 // Ядро запускает std::thread и ждёт их по native_handle() — на macOS это
 // pthread_t. Пока потоки работают, ядро раз в 250 мс выводит, сколько узлов
 // готово.

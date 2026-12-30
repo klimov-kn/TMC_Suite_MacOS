@@ -536,7 +536,7 @@ void MainWindow::createMenus()
     addAction(prevPane);
 
     // Общесистемная полоса меню macOS: пункты «Exit» и «About» уезжают в
-    // меню программы, все остальные остаются на своих местах (риск Р-4).
+    // меню программы, все остальные остаются на своих местах.
     // На macOS и Windows вызов ничего не меняет.
     menuroles::apply(menuBar());
 }
@@ -1003,8 +1003,8 @@ void MainWindow::openDocument(const QString &path, const QString &newTitle)
     if (!path.isEmpty()) {
         // Как в MFC (CDocument::OnOpenDocument): файла нет — сообщение, документ не
         // создаётся. Раньше открывалось пустое окно и рядом появлялся служебный
-        // файл (Т-29). Путь с буквами вне кодовой страницы Windows код документа
-        // открыл бы не тот (café -> cafe, Т-20) — тоже не открываем.
+        // файл. Путь с буквами вне кодовой страницы Windows код документа
+        // открыл бы не тот (café -> cafe) — тоже не открываем.
         if (!QFileInfo(path).isFile()) {
             QMessageBox::warning(this, windowTitle(),
                 tmci18n::tr("Файл не найден:\n%1", "File not found:\n%1").arg(QDir::toNativeSeparators(path)));

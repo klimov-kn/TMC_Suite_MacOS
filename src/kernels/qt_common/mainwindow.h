@@ -294,7 +294,7 @@ private:
     /// Последний показанный процент (полоса не откатывается); -1 — ещё не было.
     int                       m_progressDone = -1;       // последний показанный процент
     /// Список недавних заданий в меню File.
-    TmcRecentFiles           *m_recent = nullptr;        // недавние задания (Т-17)
+    TmcRecentFiles           *m_recent = nullptr;        // недавние задания
     QMenu                    *m_windowMenu = nullptr;    // меню Window со списком окон
     int                       m_windowMenuFixed = 0;     // сколько в нём постоянных пунктов
 };

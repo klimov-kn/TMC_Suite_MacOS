@@ -16,7 +16,6 @@
 
 #include <stdio.h>
 
-// TODO: reference additional headers your program requires here
 
 
 #endif // !defined(AFX_STDAFX_H__AD46D10B_17C4_47FC_B957_B81081DB97E3__INCLUDED_)

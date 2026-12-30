@@ -904,8 +904,8 @@ QString tmcComputeStatusText()
     using namespace Qt::StringLiterals;
     int dev = -1;
     bool ok = false;
-    // I-24: /CPU главнее /GPU и TMC_GPU (так считает ядро, TmcGpuH::IsCpuKey) — строка состояния
-    // показывает CPU (было: при /CPU и /GPU вместе — «GPU», а счёт шёл на процессоре).
+    // /CPU главнее /GPU и TMC_GPU (так считает ядро, TmcGpuH::IsCpuKey) — строка состояния
+    // показывает CPU.
     if (QCoreApplication::instance() && findKey(QCoreApplication::arguments(), "CPU"_L1))
         return tmci18n::tr("Расчёт: CPU", "Compute: CPU");
     const int env = qEnvironmentVariableIntValue("TMC_GPU", &ok);

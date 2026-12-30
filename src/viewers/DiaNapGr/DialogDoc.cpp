@@ -251,19 +251,7 @@ void CDialogDoc::OnAddCharacteristics()
 }
 
 
-//DEL int CDialogDoc::DoModal() 
-//DEL {
-//DEL 	// TODO: Add your specialized code here and/or call the base class
-//DEL 	
-//DEL 	return CDialog::DoModal();
-//DEL }
 
-//DEL BOOL CDialogDoc::OnNotify(WPARAM wParam, LPARAM lParam, LRESULT* pResult) 
-//DEL {
-//DEL 	// TODO: Add your specialized code here and/or call the base class
-//DEL 	
-//DEL 	return CDialog::OnNotify(wParam, lParam, pResult);
-//DEL }
 
 void CDialogDoc::OnAddMakedeviation() 
 {

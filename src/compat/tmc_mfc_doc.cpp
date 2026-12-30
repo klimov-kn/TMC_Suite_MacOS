@@ -173,7 +173,7 @@ BOOL CWinApp::WriteProfileString(const char* section, const char* entry,
                                        const char* value)
 {
     // Файл перечитывается перед записью: значения, которые записал другой
-    // экземпляр программы, не затираются копией из памяти этого (Т-26), — как в
+    // экземпляр программы, не затираются копией из памяти этого, — как в
     // реестре MFC-версии, где каждое значение пишется отдельно.
     Ini ini = iniRead();
     ini[section ? section : ""][entry ? entry : ""] = value ? value : "";

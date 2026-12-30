@@ -188,8 +188,8 @@ void CTmcRTH_DialogBlock::PrepareData( void )
 		csYminText.Format("Tmin");
 		csYmaxText.Format("Tmax");
 	};
-	// J-3: the plasma blocks of the X kernel (RECT_STAT_N/_B/_Y/_S, CIRCLE_STAT_*, FILE_N/_B/_Y) - the labels by
-	// the beginning of the name (old: the fields of the borders were empty for them)
+	// the plasma blocks of the X kernel (RECT_STAT_N/_B/_Y/_S, CIRCLE_STAT_*, FILE_N/_B/_Y) - the labels by
+	// the beginning of the name
 	if( csXminText.GetLength() == 0 )
 	{
 		if( ( strncmp( m_csString, "RECT_", 5 ) == 0 )||( strncmp( m_csString, "FILE", 4 ) == 0 ) )
@@ -215,7 +215,7 @@ void CTmcRTH_DialogBlock::PrepareData( void )
 	pY = m_pcBlockList->GetpY();
 	if( pX == NULL ) return;
 	if( pY == NULL ) return;
-	for( i = 0; ( i < m_nXY )&&( i < 10 ); i++ )	// A-18: v okne 10 polei
+	for( i = 0; ( i < m_nXY )&&( i < 10 ); i++ )	// в окне 10 полей
 	{
 //		CString csBuf1;
 		dX[i].Format("%lg", pX[i]/m_pcParam->rGetLongUnit());

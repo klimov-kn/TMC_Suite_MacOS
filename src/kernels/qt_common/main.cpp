@@ -51,7 +51,7 @@
 // ExternDirectPatViewerName -> TMC_DN). Без этих записей ядро берёт свои
 // встроенные значения: «winword.exe» для сигнала и поля, а для S-матрицы и ДН
 // склеивает папку задания с именем без разделителя («…\taskTMCGROUT.EXE»), и
-// кнопки просмотра не открывают ничего (L-3, Т-18).
+// кнопки просмотра не открывают ничего.
 //
 // Запись не трогается, если в ней указана существующая чужая программа (человек выбрал
 // свою в Config -> Viewer). Заменяются пустые, «winword.exe»/«notepad.exe», пути
@@ -177,7 +177,7 @@ int main(int argc, char *argv[])
     QStringList tail = QApplication::arguments();
     if (!tail.isEmpty())
         tail.removeFirst();
-    // `--run` (21.12.2026): открыть задание и сразу считать, окно не закрывать — так ядро
+    // `--run`: открыть задание и сразу считать, окно не закрывать — так ядро
     // запускает кнопка «Рассчитать в ядре» TPL Designer. Ключ разбирается здесь, а не в
     // Set_CommandLine_Flags: расчётный код его не знает и знать не должен.
     const bool runOnOpen = tail.removeAll(QString::fromLatin1(kernellink::kRunOption)) > 0;
@@ -191,7 +191,7 @@ int main(int argc, char *argv[])
 
     // QApplication::arguments() уже без кавычек: довод с пробелами берётся в
     // кавычки снова, иначе слово из пути («k -Arb x\demo.tpl») ядро приняло бы
-    // за ключ — правка А-15 считает ключом только слово вне кавычек (Т-10).
+    // за ключ: ключом считается только слово вне кавычек.
     QStringList quoted;
     for (const QString &arg : tail)
         quoted << ((arg.contains(QLatin1Char(' ')) || arg.contains(QLatin1Char('\t')))

@@ -418,7 +418,7 @@ void CTMCGROUTView::onDrowAxies( CDC *pDC )
    pDC->SelectObject(pOldPen);
 }
 
-// S-42: format podpisi osi - rovno odin specifikator chisla [eEfgG]; inache standartnyi
+// формат подписи оси — ровно один спецификатор числа [eEfgG]; иначе стандартный
 /// @brief Проверяет формат подписи оси: ровно одно преобразование `e`, `E`, `f`, `g`, `G` (допустим `l`), длина до 64 символов.
 ///
 /// Защищает `CString::Format` от формата пользователя с `%s`, `%n` или несколькими
@@ -464,7 +464,7 @@ void CTMCGROUTView::onDrawGrid( CDC *pDC )
    {
 	  pDC->MoveTo( i, -tmcgrwin.sGrView.nYmin );
 	  pDC->LineTo( i, -tmcgrwin.sGrView.nYmax );
-	  text.Format( (const char *)TmcSafeAxisFormat( csXAxiesFormat ), x );	// S-42
+	  text.Format( (const char *)TmcSafeAxisFormat( csXAxiesFormat ), x );
 	  if( i >= nFree )
 	  {
 		VTextOut( pDC, i, -tmcgrwin.sGrView.nYmax,text);
@@ -479,7 +479,7 @@ void CTMCGROUTView::onDrawGrid( CDC *pDC )
    {
 	  pDC->MoveTo( 100, -i );
 	  pDC->LineTo( tmcgrwin.sGrView.nXmax, -i );
-	  text.Format( (const char *)TmcSafeAxisFormat( csYAxiesFormat ), x );	// S-42
+	  text.Format( (const char *)TmcSafeAxisFormat( csYAxiesFormat ), x );
 	  if( i >= nFree )
 	  {
 		VTextOut( pDC,  100, -i + 500,text);
@@ -666,7 +666,7 @@ void CTMCGROUTView::ReadDocFileW()
 
 }
 
-// N-33: diapazon osi - konechnyi i nevyrozhdennyi
+// диапазон оси — конечный и невырожденный
 /// @brief Делает диапазон оси конечным и невырожденным.
 ///
 /// Нечисловой, перевёрнутый или бесконечный диапазон (нет ни одной точки) заменяется на
@@ -749,7 +749,7 @@ void CTMCGROUTView::PrepareDoubleGraph()
 			switch(tmcgrwin.nYType)
 			{
 			case TMC_GROTS_TYPE_AMPL:
-				if( ( pDoc->grdoc.psGraph[i].pcExpr == NULL )||( pDoc->grdoc.psGraph[i].pSmatr != NULL ) )	// A-28
+				if( ( pDoc->grdoc.psGraph[i].pcExpr == NULL )||( pDoc->grdoc.psGraph[i].pSmatr != NULL ) )
 				{
 					tmcgrwin.psGraph[i].pPoint[j].y = r14;
 					if( j == 2 )
@@ -785,7 +785,7 @@ void CTMCGROUTView::PrepareDoubleGraph()
 				};
 				break;
 			case TMC_GROTS_TYPE_WSVR:
-				if( ( pDoc->grdoc.psGraph[i].pcExpr == NULL )||( pDoc->grdoc.psGraph[i].pSmatr != NULL ) )	// A-28
+				if( ( pDoc->grdoc.psGraph[i].pcExpr == NULL )||( pDoc->grdoc.psGraph[i].pSmatr != NULL ) )
 				{
 					// КСВ по огибающей: (1 + A)/(1 - A); при |A - 1| < 1e-4 берётся A = 0.9999.
 					s11 = r14;
@@ -827,7 +827,7 @@ void CTMCGROUTView::PrepareDoubleGraph()
 				};
 				break;
 			case TMC_GROTS_TYPE_LDB:
-				if( ( pDoc->grdoc.psGraph[i].pcExpr == NULL )||( pDoc->grdoc.psGraph[i].pSmatr != NULL ) )	// A-28
+				if( ( pDoc->grdoc.psGraph[i].pcExpr == NULL )||( pDoc->grdoc.psGraph[i].pSmatr != NULL ) )
 				{
 					// Потери по огибающей: L = -20*lg(A), дБ; A = 0 — 0.
 					if( r14 < DBL_MIN ) tmcgrwin.psGraph[i].pPoint[j].y = 0.;
@@ -866,7 +866,7 @@ void CTMCGROUTView::PrepareDoubleGraph()
 				break;
 			default:
 			case TMC_GROTS_TYPE_FULL:
-				if( ( pDoc->grdoc.psGraph[i].pcExpr == NULL )||( pDoc->grdoc.psGraph[i].pSmatr != NULL ) )	// A-28
+				if( ( pDoc->grdoc.psGraph[i].pcExpr == NULL )||( pDoc->grdoc.psGraph[i].pSmatr != NULL ) )
 				{
 					r11 = (double)( pDoc->grdoc.psGraph[i].pSmatr[j].x );
 					tmcgrwin.psGraph[i].pPoint[j].y = r11;
@@ -877,7 +877,7 @@ void CTMCGROUTView::PrepareDoubleGraph()
 				};
 				break;
 			case TMC_GROTS_TYPE_PHAS_R:
-				if( ( pDoc->grdoc.psGraph[i].pcExpr == NULL )||( pDoc->grdoc.psGraph[i].pSmatr != NULL ) )	// A-28
+				if( ( pDoc->grdoc.psGraph[i].pcExpr == NULL )||( pDoc->grdoc.psGraph[i].pSmatr != NULL ) )
 				{
 					// Фаза хранится в r14 и приводится к (0, 2*pi); значение у самого 2*pi сдвигается к 0.
 					if( r14 > (2*PI) ) r14 -= (2*PI);
@@ -917,7 +917,7 @@ void CTMCGROUTView::PrepareDoubleGraph()
 				};
 				break;
 			case TMC_GROTS_TYPE_PHAS_G:
-				if( ( pDoc->grdoc.psGraph[i].pcExpr == NULL )||( pDoc->grdoc.psGraph[i].pSmatr != NULL ) )	// A-28
+				if( ( pDoc->grdoc.psGraph[i].pcExpr == NULL )||( pDoc->grdoc.psGraph[i].pSmatr != NULL ) )
 				{
 					if( r14 > 360. ) r14 -= 360.;
 					if( r14 > 360. ) r14 -= 360.;
@@ -953,7 +953,7 @@ void CTMCGROUTView::PrepareDoubleGraph()
 				};
 				break;
 /*			case TMC_GR_TYPE_SFD:
-				if( ( pDoc->grdoc.psGraph[i].pcExpr == NULL )||( pDoc->grdoc.psGraph[i].pSmatr != NULL ) )	// A-28
+				if( ( pDoc->grdoc.psGraph[i].pcExpr == NULL )||( pDoc->grdoc.psGraph[i].pSmatr != NULL ) )
 				{
 					tmcgrwin.psGraph[i].pPoint[j].y = 180./(3.141592653589)*cphase( pDoc->grdoc.psGraph[i].pSmatr[j] );
 				}
@@ -989,7 +989,7 @@ void CTMCGROUTView::PrepareDoubleGraph()
 	tmcgrwin.sGrWin.Ymin = yMin;
 	tmcgrwin.sGrWin.Ymax = yMax;
 	}
-	TmcFixAxisRange( &tmcgrwin.sGrWin.Xmin, &tmcgrwin.sGrWin.Xmax );	// N-33
+	TmcFixAxisRange( &tmcgrwin.sGrWin.Xmin, &tmcgrwin.sGrWin.Xmax );
 	TmcFixAxisRange( &tmcgrwin.sGrWin.Ymin, &tmcgrwin.sGrWin.Ymax );
 
 }
@@ -1094,7 +1094,7 @@ void CTMCGROUTView::PrepareLogGraph()
 	};
 	// Прореженная копия tmcgrwin1: точки диапазона X, кроме середин горизонтальных участков
 	// (логическая Y равна Y обоих соседей). Число таких точек посчитано выше в nPointDraw.
-	for( i = 0; i < tmcgrwin.nGraph; i++ )	// S-41: u skrytyh grafikov nPointDraw ne zadan
+	for( i = 0; i < tmcgrwin.nGraph; i++ )	// у скрытых графиков nPointDraw не задан
 	{
 		if( !pDoc->grdoc.psGraph[i].OutFlag ) tmcgrwin.psGraph[i].nPointDraw = 0;
 	};
@@ -1700,7 +1700,7 @@ void CTMCGROUTView::OnEditDocument()
 		if( dlg.m_SFileName_20.GetLength() != 0 ) i++;
 		n = i;
 		// Графики с номером больше 20 в окне не видны: сохранить их и дописать в конец списка.
-		int nTail = ( pDoc->grdoc.nGraph > 20 ) ? pDoc->grdoc.nGraph - 20 : 0;	// S-46: grafiki 21+ v dialoge ne vidny
+		int nTail = ( pDoc->grdoc.nGraph > 20 ) ? pDoc->grdoc.nGraph - 20 : 0;	// графики 21+ в диалоге не видны
 		CString *pcsTail = ( nTail > 0 ) ? new CString[ 2*nTail ] : NULL;
 		int *pnTail = ( nTail > 0 ) ? new int[ 5*nTail ] : NULL;
 		for( int k = 0; k < nTail; k++ )
@@ -1714,7 +1714,7 @@ void CTMCGROUTView::OnEditDocument()
 			pnTail[5*k+4] = pDoc->grdoc.psGraph[20+k].OutFlag;
 		};
 		pDoc->DocFileDelData();					 // delete old data and free memory
-		if( pDoc->DocFileNewData( n + nTail ) )          //allocation memory for new data and set standart data	// S-46
+		if( pDoc->DocFileNewData( n + nTail ) )          //allocation memory for new data and set standart data
 		{
 			i = 0;
 			if(  dlg.m_SFileName_1.GetLength() != 0 )
@@ -1897,7 +1897,7 @@ void CTMCGROUTView::OnEditDocument()
 				pDoc->grdoc.psGraph[i].OutFlag = dlg.m_OutGrFlag_20;
 				i++;
 			}
-			for( int k = 0; k < nTail; k++, i++ )	// S-46: grafiki 21+ - bez izmenenii
+			for( int k = 0; k < nTail; k++, i++ )	// графики 21+ — без изменений
 			{
 				strncpy( pDoc->grdoc.psGraph[i].szGrapName, pcsTail[2*k], TMC_GROUT_MAXSTRING_BUF-1 );
 				strncpy( pDoc->grdoc.psGraph[i].szGrapPodp, pcsTail[2*k+1], TMC_GROUT_MAXSTRING_BUF-1 );
@@ -1920,7 +1920,7 @@ void CTMCGROUTView::OnEditDocument()
 			pDoc->WriteDocFile();
 			ReadDocFileW();						// read data document
 		};
-		if( pcsTail != NULL ) delete []pcsTail;	// S-46
+		if( pcsTail != NULL ) delete []pcsTail;
 		if( pnTail != NULL ) delete []pnTail;
 		RedrawViewGr();
 	};
@@ -2155,9 +2155,9 @@ void CTMCGROUTView::OnFileSaveAs()
 	CFileDialog dlg( FALSE, "tos", "*.tos");
 	if( dlg.DoModal() == IDOK )
 	{
-		CString csOldPath = pDoc->GetPathName();	// S-44
+		CString csOldPath = pDoc->GetPathName();
 		pDoc->SetPathName( dlg.GetPathName() );
-		pDoc->RebaseGraphPaths( csOldPath );	// S-44: otnositelnye imena grafikov - ot novoi papki
+		pDoc->RebaseGraphPaths( csOldPath );	// относительные имена графиков — от новой папки
 		pDoc->WriteDocFile();
 		RedrawViewGr();	
 	};
@@ -2981,7 +2981,7 @@ void CTMCGROUTView::OnViewTranslateChangexmaxxminEnd()
 	{
 		for( i = 0; i < pDoc->grdoc.nGraph; i++ )
 		{
-			if( ( pDoc->grdoc.psGraph[i].OutFlag )&&( pDoc->grdoc.psGraph[i].nPoint > 0 )&&( pDoc->grdoc.psGraph[i].pFreq != NULL ) )	// A-27
+			if( ( pDoc->grdoc.psGraph[i].OutFlag )&&( pDoc->grdoc.psGraph[i].nPoint > 0 )&&( pDoc->grdoc.psGraph[i].pFreq != NULL ) )
 			{
 				if( j == 0 )
 				{
@@ -3002,7 +3002,7 @@ void CTMCGROUTView::OnViewTranslateChangexmaxxminEnd()
 	{
 		for( i = 0; i < pDoc->grdoc.nGraph; i++ )
 		{
-			if( ( pDoc->grdoc.psGraph[i].OutFlag )&&( pDoc->grdoc.psGraph[i].nPoint > 0 )&&( pDoc->grdoc.psGraph[i].pFreq != NULL ) )	// A-27
+			if( ( pDoc->grdoc.psGraph[i].OutFlag )&&( pDoc->grdoc.psGraph[i].nPoint > 0 )&&( pDoc->grdoc.psGraph[i].pFreq != NULL ) )
 			{
 				if( j == 0 )
 				{
@@ -3063,7 +3063,7 @@ void CTMCGROUTView::OnViewTranslateChangexmaxxminHome()
 	{
 		for( i = 0; i < pDoc->grdoc.nGraph; i++ )
 		{
-			if( ( pDoc->grdoc.psGraph[i].OutFlag )&&( pDoc->grdoc.psGraph[i].nPoint > 0 )&&( pDoc->grdoc.psGraph[i].pFreq != NULL ) )	// A-27
+			if( ( pDoc->grdoc.psGraph[i].OutFlag )&&( pDoc->grdoc.psGraph[i].nPoint > 0 )&&( pDoc->grdoc.psGraph[i].pFreq != NULL ) )
 			{
 				if( j == 0 )
 				{

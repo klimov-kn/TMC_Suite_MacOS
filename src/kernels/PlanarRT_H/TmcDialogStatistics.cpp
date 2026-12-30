@@ -180,7 +180,7 @@ void CTmcDialogStatistics::PrepareData( void )
 	{
 		int nnn = 1;
 		dWaveLenDelt = dWaveLen/dDelta;
-		m_nNumNode = ((double)m_cParam.CalcnX())*m_cParam.CalcnY();	// B-2: the nodes as the kernel counts them
+		m_nNumNode = ((double)m_cParam.CalcnX())*m_cParam.CalcnY();	// the nodes as the kernel counts them
 		if(m_cOut != NULL)
 		{
 			if(m_cOut->GetFieldIntegrated().bIsItegratedInMemory()) nnn = 3;

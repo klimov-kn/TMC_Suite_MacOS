@@ -480,7 +480,7 @@ void CPlanRT_HView::OnRunAll()
 	if( pThread == NULL )
 	{
 		PutTrace( "Can't open thread for read data" );
-		bIsReadData = FALSE;	// J-2: as in OnRunStep (old: not reset - every next Run was ignored)
+		bIsReadData = FALSE;	// as in OnRunStep
 		return;
 	};
 	pDoc->SetRunThreadHandle( pThread->m_hThread );
@@ -499,7 +499,7 @@ void CPlanRT_HView::OnViewStatistics()
 	ASSERT_VALID(pDoc);
 	CTmcDialogStatistics cDlg;
 
-	if( pDoc->IsRun() )	// N-9: the dialog writes into the data of the running step
+	if( pDoc->IsRun() )	// the dialog writes into the data of the running step
 	{
 		AfxMessageBox( "Statistics is shown when the calculation is stopped or finished." );
 		return;
@@ -643,7 +643,7 @@ void CPlanRT_HView::OnConfigFormatOutputDataFile()
 		SetdOutFormat( cDlg.m_csdOut );
 		SetdFieldOutFormat( cDlg.m_csdOutField );
 		// Set*Format заменяет неверный формат форматом по умолчанию — расхождение с введённым значит, что замена была.
-		if( ( strcmp( cDlg.m_csnT, GetnTFormat() ) != 0 )||( strcmp( cDlg.m_csdTcurrent, GetdTcurrentFormat() ) != 0 )||	// T-4
+		if( ( strcmp( cDlg.m_csnT, GetnTFormat() ) != 0 )||( strcmp( cDlg.m_csdTcurrent, GetdTcurrentFormat() ) != 0 )||
 			( strcmp( cDlg.m_csnBlock, GetnBFormat() ) != 0 )||( strcmp( cDlg.m_csdInp, GetdInpFormat() ) != 0 )||
 			( strcmp( cDlg.m_csdOut, GetdOutFormat() ) != 0 )||( strcmp( cDlg.m_csdOutField, GetdFieldOutFormat() ) != 0 ) )
 			AfxMessageBox( "A format is not valid and is replaced by the default.\nA format must have one conversion: d (i, u, x, o) for a number, g (e, f) for a value, width and precision of at most 2 digits." );
@@ -1012,7 +1012,7 @@ void CPlanRT_HView::OnConfigSetup()
 	};
 
 // read extern editor name
-	strcpy( szBuffer1, pDoc->GetExternEditorName() );	// S-12: the editor, not the signal viewer
+	strcpy( szBuffer1, pDoc->GetExternEditorName() );	// the editor, not the signal viewer
 	GetProfileString( PLANRT_H_RAZDEL_INI, PLANRT_H_EXTERNEDITORNAME_INI, szBuffer1, szBuffer, N_BUF_MAX);
 	csBuffer = szBuffer;
 	if( csBuffer.GetLength() != 0 )
@@ -1021,7 +1021,7 @@ void CPlanRT_HView::OnConfigSetup()
 	}
 	else
 	{
-		csBuffer = "NOTEPAD.EXE";	// T-33: started from the system folder (CreatProc)
+		csBuffer = "NOTEPAD.EXE";	// started from the system folder (CreatProc)
 		pDoc->SetExternEditorName( csBuffer );
 	};
 
@@ -1035,7 +1035,7 @@ void CPlanRT_HView::OnConfigSetup()
 	}
 	else
 	{
-		csBuffer = "TMCROS.EXE";	// S-12: the program of the package, found next to the kernel (not "task folder" + name)
+		csBuffer = "TMCROS.EXE";	// the program of the package, found next to the kernel (not "task folder" + name)
 		pDoc->SetExternViewer( csBuffer );
 	};
 
@@ -1049,7 +1049,7 @@ void CPlanRT_HView::OnConfigSetup()
 	}
 	else
 	{
-		csBuffer = "FLDVIEW.EXE";	// S-12: the program of the package, found next to the kernel (not "task folder" + name)
+		csBuffer = "FLDVIEW.EXE";	// the program of the package, found next to the kernel (not "task folder" + name)
 		pDoc->SetExternViewerField( csBuffer );
 	};
 
@@ -1064,13 +1064,13 @@ void CPlanRT_HView::OnConfigSetup()
 	}
 	else
 	{
-		csBuffer = "TMCGROUT.EXE";	// S-12: the program of the package, found next to the kernel (not "task folder" + name)
+		csBuffer = "TMCGROUT.EXE";	// the program of the package, found next to the kernel (not "task folder" + name)
 		pDoc->SetExternViewerSmatrix( csBuffer );
 	};
 
 
 // read extern directional pattern viewer name
-	strcpy( szBuffer1, pDoc->GetExternViewerDirectPat() );	// S-12: the directional pattern viewer, not the S-matrix one
+	strcpy( szBuffer1, pDoc->GetExternViewerDirectPat() );	// the directional pattern viewer, not the S-matrix one
 	GetProfileString( PLANRT_H_RAZDEL_INI, PLANRT_H_EXTERNDIRPATVIEWERNAM_INI, szBuffer1, szBuffer, N_BUF_MAX);
 	csBuffer = szBuffer;
 	if( csBuffer.GetLength() != 0 )	
@@ -1079,7 +1079,7 @@ void CPlanRT_HView::OnConfigSetup()
 	}
 	else
 	{
-		csBuffer = "TMC_DN.EXE";	// S-12: the program of the package, found next to the kernel (not "task folder" + name)
+		csBuffer = "TMC_DN.EXE";	// the program of the package, found next to the kernel (not "task folder" + name)
 		pDoc->SetExternViewerDirectionalpattern( csBuffer );
 	};
 

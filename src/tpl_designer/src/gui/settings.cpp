@@ -37,7 +37,7 @@ Values load()
     v.epsColorBar = s.value(QStringLiteral("epsColorBar"), v.epsColorBar).toBool();
     v.epsTooltip = s.value(QStringLiteral("epsTooltip"), v.epsTooltip).toBool();
     v.epsGradient = s.value(QStringLiteral("epsGradient"), v.epsGradient).toBool();
-    // До 23.12.2026 хранился номер одной из трёх палитр.
+    // До версии 5.2 хранился номер одной из трёх палитр.
     static const char *const old[] = {"viridis", "heat", "gray"};
     v.scale.id = QLatin1String(old[std::clamp(s.value(QStringLiteral("palette"), 0).toInt(), 0, 2)]);
     v.scale = colorscale::fromText(s.value(QStringLiteral("scale")).toString(), v.scale);

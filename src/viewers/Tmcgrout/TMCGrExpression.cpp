@@ -301,14 +301,14 @@ BOOL CTMCGrExpression::IsFreqCorrect( void )
 double CTMCGrExpression::GetExpressionValue( int nPoint )
 {
 	char ch[TMC_GROUT_MAXSTRING_BUF];
-	double d = 0.0;	// S-48
+	double d = 0.0;
 
 	if( (IsError)||(pnPoint == NULL)||(ppcSmatrix == NULL)||(ppdFreq == NULL) ) return 0;
-	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;	// I-14 (old: pnPoint[0] < nPoint - one past the array)
+	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;
 
 	// Переменная f библиотеки выражений = частота точки, Гц.
-	snprintf( ch, TMC_GROUT_MAXSTRING_BUF, "{f=(%.17g)}", ppdFreq[0][nPoint] );	// S-48, A-28: bylo %lf (1e-12 -> 0)
-	if( i1nte_atof_1( ch, &d ) != 0 ) d = 0.0;	// S-48: oshibka - tolko v etoi tochke (ne zalipaet)
+	snprintf( ch, TMC_GROUT_MAXSTRING_BUF, "{f=(%.17g)}", ppdFreq[0][nPoint] );
+	if( i1nte_atof_1( ch, &d ) != 0 ) d = 0.0;	// ошибка — только в этой точке
 	return d;
 }
 
@@ -316,10 +316,10 @@ double CTMCGrExpression::GetExpressionValueSFD( int nPoint )
 {
 	int i, n;
 	char ch[TMC_GROUT_MAXSTRING_BUF];
-	double d = 0.0;	// S-48
+	double d = 0.0;
 
 	if( (IsError)||(pnPoint == NULL)||(ppcSmatrix == NULL)||(ppdFreq == NULL) ) return 0;
-	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;	// I-14 (old: pnPoint[0] < nPoint - one past the array)
+	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;
 	GetExpressionValue( nPoint );
 	
 	// Строка для вычисления: часть0 (значение файла 0) часть1 (значение файла 1) ... частьN.
@@ -328,10 +328,10 @@ double CTMCGrExpression::GetExpressionValueSFD( int nPoint )
 	for( i = 0; i < nVar; i++, n = strlen( ch ) )
 	{
 		d = 180./(3.141592653589)*GetCPhase( i, nPoint);
-		snprintf( ch+n, TMC_GROUT_MAXSTRING_BUF-n, "(%.17g)%s", d, pszMaska[i+1] );	// S-48: bylo %lf
+		snprintf( ch+n, TMC_GROUT_MAXSTRING_BUF-n, "(%.17g)%s", d, pszMaska[i+1] );
 	};
 
-	if( i1nte_atof_1( ch, &d ) != 0 ) d = 0.0;	// S-48: oshibka - tolko v etoi tochke (ne zalipaet)
+	if( i1nte_atof_1( ch, &d ) != 0 ) d = 0.0;	// ошибка — только в этой точке
 	return d;
 }
 
@@ -339,10 +339,10 @@ double CTMCGrExpression::GetExpressionValueSFD_User( int nPoint )
 {
 	int i, n;
 	char ch[TMC_GROUT_MAXSTRING_BUF];
-	double d = 0.0;	// S-48
+	double d = 0.0;
 
 	if( (IsError)||(pnPoint == NULL)||(ppcSmatrix == NULL)||(ppdFreq == NULL) ) return 0;
-	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;	// I-14 (old: pnPoint[0] < nPoint - one past the array)
+	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;
 	GetExpressionValue( nPoint );
 	
 	strcpy( ch, pszMaska[0] );
@@ -350,10 +350,10 @@ double CTMCGrExpression::GetExpressionValueSFD_User( int nPoint )
 	for( i = 0; i < nVar; i++, n = strlen( ch ) )
 	{
 		d = 180./(3.141592653589)*GetCPhase_User( i, nPoint);
-		snprintf( ch+n, TMC_GROUT_MAXSTRING_BUF-n, "(%.17g)%s", d, pszMaska[i+1] );	// S-48: bylo %lf
+		snprintf( ch+n, TMC_GROUT_MAXSTRING_BUF-n, "(%.17g)%s", d, pszMaska[i+1] );
 	};
 
-	if( i1nte_atof_1( ch, &d ) != 0 ) d = 0.0;	// S-48: oshibka - tolko v etoi tochke (ne zalipaet)
+	if( i1nte_atof_1( ch, &d ) != 0 ) d = 0.0;	// ошибка — только в этой точке
 	return d;
 }
 
@@ -361,10 +361,10 @@ double CTMCGrExpression::GetExpressionValueSFR( int nPoint )
 {
 	int i, n;
 	char ch[TMC_GROUT_MAXSTRING_BUF];
-	double d = 0.0;	// S-48
+	double d = 0.0;
 
 	if( (IsError)||(pnPoint == NULL)||(ppcSmatrix == NULL)||(ppdFreq == NULL) ) return 0;
-	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;	// I-14 (old: pnPoint[0] < nPoint - one past the array)
+	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;
 	GetExpressionValue( nPoint );
 	
 	strcpy( ch, pszMaska[0] );
@@ -372,10 +372,10 @@ double CTMCGrExpression::GetExpressionValueSFR( int nPoint )
 	for( i = 0; i < nVar; i++, n = strlen( ch ) )
 	{
 		d = GetCPhase( i, nPoint);
-		snprintf( ch+n, TMC_GROUT_MAXSTRING_BUF-n, "(%.17g)%s", d, pszMaska[i+1] );	// S-48: bylo %lf
+		snprintf( ch+n, TMC_GROUT_MAXSTRING_BUF-n, "(%.17g)%s", d, pszMaska[i+1] );
 	};
 
-	if( i1nte_atof_1( ch, &d ) != 0 ) d = 0.0;	// S-48: oshibka - tolko v etoi tochke (ne zalipaet)
+	if( i1nte_atof_1( ch, &d ) != 0 ) d = 0.0;	// ошибка — только в этой точке
 	return d;
 }
 
@@ -383,10 +383,10 @@ double CTMCGrExpression::GetExpressionValueSFR_User( int nPoint )
 {
 	int i, n;
 	char ch[TMC_GROUT_MAXSTRING_BUF];
-	double d = 0.0;	// S-48
+	double d = 0.0;
 
 	if( (IsError)||(pnPoint == NULL)||(ppcSmatrix == NULL)||(ppdFreq == NULL) ) return 0;
-	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;	// I-14 (old: pnPoint[0] < nPoint - one past the array)
+	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;
 	GetExpressionValue( nPoint );
 	
 	strcpy( ch, pszMaska[0] );
@@ -394,10 +394,10 @@ double CTMCGrExpression::GetExpressionValueSFR_User( int nPoint )
 	for( i = 0; i < nVar; i++, n = strlen( ch ) )
 	{
 		d = GetCPhase_User( i, nPoint);
-		snprintf( ch+n, TMC_GROUT_MAXSTRING_BUF-n, "(%.17g)%s", d, pszMaska[i+1] );	// S-48: bylo %lf
+		snprintf( ch+n, TMC_GROUT_MAXSTRING_BUF-n, "(%.17g)%s", d, pszMaska[i+1] );
 	};
 
-	if( i1nte_atof_1( ch, &d ) != 0 ) d = 0.0;	// S-48: oshibka - tolko v etoi tochke (ne zalipaet)
+	if( i1nte_atof_1( ch, &d ) != 0 ) d = 0.0;	// ошибка — только в этой точке
 	return d;
 }
 
@@ -405,10 +405,10 @@ double CTMCGrExpression::GetExpressionValueSM( int nPoint )
 {
 	int i, n;
 	char ch[TMC_GROUT_MAXSTRING_BUF];
-	double d = 0.0;	// S-48
+	double d = 0.0;
 
 	if( (IsError)||(pnPoint == NULL)||(ppcSmatrix == NULL)||(ppdFreq == NULL) ) return 0;
-	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;	// I-14 (old: pnPoint[0] < nPoint - one past the array)
+	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;
 	GetExpressionValue( nPoint );
 	
 	strcpy( ch, pszMaska[0] );
@@ -416,10 +416,10 @@ double CTMCGrExpression::GetExpressionValueSM( int nPoint )
 	for( i = 0; i < nVar; i++, n = strlen( ch ) )
 	{
 		d = cabsv( ppcSmatrix[i][nPoint] );
-		snprintf( ch+n, TMC_GROUT_MAXSTRING_BUF-n, "(%.17g)%s", d, pszMaska[i+1] );	// S-48: bylo %lf
+		snprintf( ch+n, TMC_GROUT_MAXSTRING_BUF-n, "(%.17g)%s", d, pszMaska[i+1] );
 	};
 
-	if( i1nte_atof_1( ch, &d ) != 0 ) d = 0.0;	// S-48: oshibka - tolko v etoi tochke (ne zalipaet)
+	if( i1nte_atof_1( ch, &d ) != 0 ) d = 0.0;	// ошибка — только в этой точке
 	return d;
 }
 
@@ -427,10 +427,10 @@ double CTMCGrExpression::GetExpressionValueL( int nPoint )
 {
 	int i, n;
 	char ch[TMC_GROUT_MAXSTRING_BUF];
-	double d = 0.0;	// S-48
+	double d = 0.0;
 
 	if( (IsError)||(pnPoint == NULL)||(ppcSmatrix == NULL)||(ppdFreq == NULL) ) return 0;
-	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;	// I-14 (old: pnPoint[0] < nPoint - one past the array)
+	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;
 	GetExpressionValue( nPoint );
 	
 	strcpy( ch, pszMaska[0] );
@@ -438,10 +438,10 @@ double CTMCGrExpression::GetExpressionValueL( int nPoint )
 	for( i = 0; i < nVar; i++, n = strlen( ch ) )
 	{
 		d = -20.*log10( cabsv( ppcSmatrix[i][nPoint] ) );
-		snprintf( ch+n, TMC_GROUT_MAXSTRING_BUF-n, "(%.17g)%s", d, pszMaska[i+1] );	// S-48: bylo %lf
+		snprintf( ch+n, TMC_GROUT_MAXSTRING_BUF-n, "(%.17g)%s", d, pszMaska[i+1] );
 	};
 
-	if( i1nte_atof_1( ch, &d ) != 0 ) d = 0.0;	// S-48: oshibka - tolko v etoi tochke (ne zalipaet)
+	if( i1nte_atof_1( ch, &d ) != 0 ) d = 0.0;	// ошибка — только в этой точке
 	return d;
 }
 
@@ -449,10 +449,10 @@ double CTMCGrExpression::GetExpressionValueK( int nPoint )
 {
 	int i, n;
 	char ch[TMC_GROUT_MAXSTRING_BUF];
-	double d = 0.0, r11;	// S-48
+	double d = 0.0, r11;
 
 	if( (IsError)||(pnPoint == NULL)||(ppcSmatrix == NULL)||(ppdFreq == NULL) ) return 0;
-	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;	// I-14 (old: pnPoint[0] < nPoint - one past the array)
+	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;
 	GetExpressionValue( nPoint );
 	
 	strcpy( ch, pszMaska[0] );
@@ -465,20 +465,20 @@ double CTMCGrExpression::GetExpressionValueK( int nPoint )
 			r11 = 0.9999;
 		}
 		d = (1. + r11)/(1. - r11 );
-		snprintf( ch+n, TMC_GROUT_MAXSTRING_BUF-n, "(%.17g)%s", d, pszMaska[i+1] );	// S-48: bylo %lf
+		snprintf( ch+n, TMC_GROUT_MAXSTRING_BUF-n, "(%.17g)%s", d, pszMaska[i+1] );
 	};
 
-	if( i1nte_atof_1( ch, &d ) != 0 ) d = 0.0;	// S-48: oshibka - tolko v etoi tochke (ne zalipaet)
+	if( i1nte_atof_1( ch, &d ) != 0 ) d = 0.0;	// ошибка — только в этой точке
 	return d;
 }
 
 /// Способ разворота фазы кривых-выражений: 0 — фаза только убывает (по умолчанию), 1 — порог pi.
-int g_nTmcPhaseUnwrap = 0;	// D-8: 0 - monotonically decreasing (default), 1 - standard (threshold pi)
+int g_nTmcPhaseUnwrap = 0;	// 0 - monotonically decreasing (default), 1 - standard (threshold pi)
 
 double CTMCGrExpression::GetCPhase( int i, int nPoint )
 {
 	if( (IsError)||(pnPoint == NULL)||(ppcSmatrix == NULL)||(ppdFreq == NULL) ) return 0;
-	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;	// I-14 (old: pnPoint[0] < nPoint - one past the array)
+	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;
 
 	int j, n;
 	double d, d1;
@@ -487,7 +487,7 @@ double CTMCGrExpression::GetCPhase( int i, int nPoint )
 	for( j = 1, n = 0, d1 = cphase( ppcSmatrix[i][0] ); j <= nPoint; j++, d1 = d )
 	{
 		d = cphase( ppcSmatrix[i][j] );
-		if( g_nTmcPhaseUnwrap == 1 )	// D-8: the standard unwrapping, the threshold pi
+		if( g_nTmcPhaseUnwrap == 1 )	// the standard unwrapping, the threshold pi
 		{
 			if( d - d1 > 3.141592653589 ) n++;
 			else if( d - d1 < -3.141592653589 ) n--;
@@ -498,14 +498,14 @@ double CTMCGrExpression::GetCPhase( int i, int nPoint )
 	return d1-2*3.141592653589*n;
 }
 
-// Z-16 (author 29.10): no unwrapping in the user units - meant.
-/// З-16 (ответ автора 29.10.2026): при оси X в единицах пользователя фаза НЕ разворачивается —
+// no unwrapping in the user units - meant.
+/// при оси X в единицах пользователя фаза НЕ разворачивается —
 /// так задумано: неизвестно, что это за единицы и где в них переход через 2*pi (или pi), поэтому
-/// разворот там делать нельзя. Флажок разворота (Д-8) на эту функцию не действует.
+/// разворот там делать нельзя. Флажок разворота на эту функцию не действует.
 double CTMCGrExpression::GetCPhase_User( int i, int nPoint )
 {
 	if( (IsError)||(pnPoint == NULL)||(ppcSmatrix == NULL)||(ppdFreq == NULL) ) return 0;
-	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;	// I-14 (old: pnPoint[0] < nPoint - one past the array)
+	if( (pnPoint[0] <= nPoint)||( nPoint < 0 ) ) return 0;
 
 	return cphase( ppcSmatrix[i][nPoint] );
 }
