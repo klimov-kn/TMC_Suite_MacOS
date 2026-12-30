@@ -19,6 +19,7 @@
 #include <QAbstractScrollArea>
 #include <QColor>
 #include <QElapsedTimer>
+#include <QImage>
 #include <QMap>
 #include <QMutex>
 
@@ -58,6 +59,13 @@ public:
     /// совпадала с оригиналом.
     /// @param[in] color  цвет фона документа; белый и чёрный заменяются фоном темы, серый 192 — цветом панелей
     void setDocumentBackground(const QColor &color);
+
+    /// Перевод текста строки состояния в Unicode; NULL — локальная кодировка. Вьюверы ставят CP1251, как у графика.
+    inline static QString (*statusDecoder)(const char *text) = nullptr;
+    /// @brief Рисует вид целиком, без прокрутки, тем же кодом, что и на экране.
+    /// @param[in] size  размер рисунка, пиксели; берётся не меньше области просмотра
+    /// @return Картинка в разрешении экрана; пустая — вида нет.
+    QImage picture(const QSize &size);
 
 signals:
     /// Текст для строки состояния: вид шлёт его через hostSetStatusText.
@@ -162,6 +170,9 @@ private:
     /// @return Координаты указателя плюс позиция прокрутки, пиксели.
     CPoint devicePoint(QMouseEvent *event) const;
 
+    /// @brief Фон в действующем оформлении; цвет, выбранный пользователем, — как есть.
+    QColor shownBackground() const;
+
     /// Привязанный вид (не владеет).
     CScrollView      *m_view = nullptr;
     /// Идёт `OnDraw`: немедленная перерисовка заменяется отложенной.
@@ -175,8 +186,10 @@ private:
     UINT              m_rbFlags = 0;
     CPoint            m_rbPoint;
 
-    /// Цвет фона области рисования.
+    /// Цвет фона области рисования (тёмного оформления).
     QColor            m_background = QColor(0x0a, 0x0e, 0x16);   // фон проекта (bg)
+    /// Фон — из оформления, а не выбран пользователем.
+    bool              m_themed = true;
 
     // Ограничение частоты обновления строки состояния. Счётное ядро сообщает о
     // ходе работы на каждом такте — это тысячи сообщений в секунду. Человек

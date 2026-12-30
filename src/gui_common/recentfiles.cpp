@@ -4,6 +4,8 @@
 /// Часть модуля «Общий слой интерфейса», библиотека `tmc_gui_common`.
 /// @see https://www.tamic.ru/docs/code/gui-common.html#recent-files
 #include "recentfiles.h"
+#include "programtext.h"
+#include "welcomepanel.h"
 
 #include <QAction>
 #include <QFileInfo>
@@ -31,7 +33,7 @@ QString keyFor(int index)
 /// Пометка пути, записанного в UTF-8.
 const char kUtf8Mark[] = "utf8:";
 
-/// @brief Читает путь из настроек: с пометкой — UTF-8, без неё — локальная кодовая страница.
+/// @brief Читает путь из настроек: с пометкой — UTF-8, без неё — запись прежней версии.
 /// @param[in] stored  значение из настроек
 /// @return Путь; пустой — записи нет.
 QString decodePath(const char *stored)
@@ -39,7 +41,7 @@ QString decodePath(const char *stored)
     const QByteArray raw(stored);
     if (raw.startsWith(kUtf8Mark))
         return QString::fromUtf8(raw.mid(int(sizeof(kUtf8Mark)) - 1));
-    return QString::fromLocal8Bit(raw);
+    return tmcui::fromProgram(raw.constData());
 }
 
 /// @brief Готовит путь к записи: пометка `utf8:` + UTF-8.
@@ -87,6 +89,7 @@ void TmcRecentFiles::load()
             m_files.append(path);
     }
     rebuildMenu();
+    emit changed();
 }
 
 void TmcRecentFiles::save()
@@ -110,6 +113,33 @@ void TmcRecentFiles::add(const QString &path)
         m_files.removeLast();
     save();
     rebuildMenu();
+    emit changed();
+}
+
+void TmcRecentFiles::remove(const QString &path)
+{
+    if (!m_files.removeIf([&path](const QString &f) { return samePath(f, path); }))
+        return;
+    save();
+    rebuildMenu();
+    emit changed();
+}
+
+void TmcRecentFiles::clear()
+{
+    m_files.clear();
+    save();
+    rebuildMenu();
+    emit changed();
+}
+
+void TmcRecentFiles::showIn(WelcomePanel *panel)
+{
+    connect(this, &TmcRecentFiles::changed, panel, [this, panel]() { panel->setFiles(m_files); });
+    connect(panel, &WelcomePanel::openRequested, this, &TmcRecentFiles::fileRequested);
+    connect(panel, &WelcomePanel::removeRequested, this, &TmcRecentFiles::remove);
+    connect(panel, &WelcomePanel::clearRequested, this, &TmcRecentFiles::clear);
+    panel->setFiles(m_files);
 }
 
 void TmcRecentFiles::attachToMenu(QMenu *menu, QAction *before)
@@ -143,11 +173,12 @@ void TmcRecentFiles::rebuildMenu()
     int index = 1;
     for (const QString &path : m_files) {
         // Подпись как в MFC: номер и имя файла.
-        QAction *a = new QAction(QStringLiteral("&%1 %2")
-                                     .arg(index++)
+        QAction *a = new QAction(QStringLiteral("%1 %2")
+                                     .arg(index < 10 ? QStringLiteral("&%1").arg(index) : QString::number(index))
                                      .arg(QFileInfo(path).fileName()
                                               .replace(QLatin1Char('&'), QStringLiteral("&&"))),
                                  m_menu);
+        ++index;
         a->setToolTip(path);
         connect(a, &QAction::triggered, this, [this, path]() { emit fileRequested(path); });
         m_menu->insertAction(m_before, a);

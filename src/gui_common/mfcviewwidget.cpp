@@ -4,6 +4,8 @@
 /// Часть модуля «Общий слой интерфейса», библиотека `tmc_gui_common`.
 /// @see https://www.tamic.ru/docs/code/gui-common.html#view-widget
 #include "mfcviewwidget.h"
+#include "programtext.h"
+#include "skin/tmcskin.h"
 
 #include "tmc_cp1251.h"
 #include "printsupport.h"
@@ -53,6 +55,13 @@ void MfcViewWidget::initialUpdate()
     }
 }
 
+QColor MfcViewWidget::shownBackground() const
+{
+    if (m_themed)
+        return tmcskin::color(m_background);
+    return m_background;
+}
+
 void MfcViewWidget::setDocumentBackground(const QColor &color)
 {
     m_background = color;
@@ -62,6 +71,7 @@ void MfcViewWidget::setDocumentBackground(const QColor &color)
         m_background = QColor(0x0a, 0x0e, 0x16);
     else if (color == QColor(192, 192, 192))
         m_background = QColor(0x13, 0x1a, 0x28);
+    m_themed = m_background != color;
     viewport()->update();
 }
 
@@ -69,7 +79,7 @@ void MfcViewWidget::setDocumentBackground(const QColor &color)
 void MfcViewWidget::paintEvent(QPaintEvent *event)
 {
     QPainter painter(viewport());
-    painter.fillRect(event->rect(), m_background);
+    painter.fillRect(event->rect(), shownBackground());
     if (!m_view)
         return;
 
@@ -85,6 +95,31 @@ void MfcViewWidget::paintEvent(QPaintEvent *event)
     m_view->OnPrepareDC(&dc, nullptr);
     m_view->OnDraw(&dc);
     m_painting = false;
+}
+
+QImage MfcViewWidget::picture(const QSize &size)
+{
+    if (!m_view)
+        return QImage();
+    const double ratio = viewport()->devicePixelRatioF();
+    const QSize whole = size.expandedTo(viewport()->size());
+    QImage image((QSizeF(whole) * ratio).toSize(), QImage::Format_RGB32);
+    image.setDevicePixelRatio(ratio);
+    // Режим MM_HIMETRIC берёт пиксели из разрешения устройства — оно то же, что у экрана.
+    image.setDotsPerMeterX(qRound(viewport()->logicalDpiX() / 0.0254));
+    image.setDotsPerMeterY(qRound(viewport()->logicalDpiY() / 0.0254));
+    image.fill(shownBackground());
+
+    QPainter painter(&image);
+    painter.setFont(viewport()->font());
+    CDC dc;
+    dc.Attach(&painter, &image);
+    dc.SetMapMode(MM_HIMETRIC);
+    dc.SetViewportOrg(0, 0);
+    m_painting = true;
+    m_view->OnDraw(&dc);
+    m_painting = false;
+    return image;
 }
 
 UINT MfcViewWidget::mouseFlags(QMouseEvent *event) const
@@ -287,8 +322,8 @@ BOOL MfcViewWidget::hostKillTimer(UINT id)
 
 int MfcViewWidget::hostMessageBox(const char *text, const char *caption, UINT /*type*/)
 {
-    const QString t = text ? fromCp1251(text) : QString();
-    const QString c = caption ? fromCp1251(caption) : windowTitle();
+    const QString t = tmcui::fromProgram(text);
+    const QString c = caption ? tmcui::fromProgram(caption) : windowTitle();
 
     if (!inGuiThread()) {
         // Модальное окно из расчётного потока повесило бы программу. Показываем
@@ -336,7 +371,7 @@ void MfcViewWidget::hostSetStatusText(int pane, const char *text)
     static QElapsedTimer clock;
     if (!clock.isValid())
         clock.start();
-    const QString value = text ? fromCp1251(text) : QString();
+    const QString value = !text ? QString() : statusDecoder ? statusDecoder(text) : tmcui::fromProgram(text);
 
     // I-17: таблица придержанных текстов — под замком (вызовы и из потока расчёта, и из окна); текст,
     // пришедший чаще 50 мс, больше не теряется: показ последнего планируется через 50 мс в потоке окна.

@@ -179,6 +179,102 @@ Where is TPL Designer?	Где находится TPL Designer?	planarrt_common/m
 Computation in progress. Stop and close?	Идёт расчёт. Остановить и закрыть?	planarrt_common/mainwindow.cpp, win_src/kernels/*/childfrm.cpp, mainfrm.cpp
 Creating a new task will become available together with the characteristics dialog.	Создание нового задания появится вместе с диалогом характеристик.	tmc_dn/mainwindow.cpp
 
+# --- Блок графиков в окне Viewport (viewers/common)
+Charts in separate windows	Графики в отдельных окнах	common/viewportpanel.cpp
+Image, data, markers	Рисунок, данные, маркеры	common/viewportpanel.cpp
+Save image...	Сохранить рисунок…	common/viewportpanel.cpp
+
+# --- Фаза во вьюверах (viewers/common)
+Fit the graph to the window	Подгонять график под окно
+Phase view	Вид фазы	tmcgrout/mainwindow.cpp
+As before	Как раньше	tmcgrout/mainwindow.cpp
+-180 ... +180 deg	-180 … +180 град	tmcgrout/mainwindow.cpp
+Continuous	Непрерывная	tmcgrout/mainwindow.cpp, common/curvewindow.cpp
+Group delay, ns	Групповая задержка, нс	tmcgrout/mainwindow.cpp
+Deviation from linear phase	Отклонение от линейной фазы	tmcgrout/mainwindow.cpp
+Phase difference of two curves...	Разность фаз двух кривых…	tmcgrout,tmcros/mainwindow.cpp
+Phase difference of two curves	Разность фаз двух кривых	common/curvewindow.cpp
+Copy image	Копировать рисунок	common/curvewindow.cpp
+Copy data	Копировать данные	common/curvewindow.cpp
+user X unit: phase is not unwrapped	единицы X пользователя: фаза не разворачивается	tmcgrout/TmcPhaseView.cpp
+frequency step is too coarse for unwrapping	шаг по частоте слишком велик для разворота фазы	tmcgrout/TmcPhaseView.cpp
+Follow the calculation (refresh every second)	Следить за расчётом (обновление каждую секунду)	common/liverefresh.cpp
+Phase pattern...	Фазовая диаграмма…	tmc_dn/mainwindow.cpp
+Phase pattern	Фазовая диаграмма	tmc_dn/phasewindows.cpp
+Emitter phases...	Фазы излучателей…	tmc_dn/mainwindow.cpp
+Emitter phases	Фазы излучателей	tmc_dn/phasewindows.cpp
+Phase: cyclic scale ±180°	Фаза: циклическая шкала ±180°	fieldview_rhi/ui/mainwindow.cpp
+Phase file .FAZ: −180° and +180° have one color, no false boundary between them	Файл фазы .FAZ: −180° и +180° — один цвет, ложной границы между ними нет	fieldview_rhi/ui/mainwindow.cpp
+Phase unit: detect by range	Единицы фазы: определить по размаху	fieldview_rhi/ui/mainwindow.cpp
+Phase unit: degrees	Единицы фазы: градусы	fieldview_rhi/ui/mainwindow.cpp
+Phase unit: radians	Единицы фазы: радианы	fieldview_rhi/ui/mainwindow.cpp
+Unit of the phase in the .FAZ file (ANGLE_UNIT of the task)	В каких единицах записана фаза в файле .FAZ (ANGLE_UNIT задания)	fieldview_rhi/ui/mainwindow.cpp
+Smith chart...	Диаграмма Смита…	tmcgrout/mainwindow.cpp
+Smith chart	Диаграмма Смита	common/smithwindow.cpp
+Impedance grid Z	Сетка сопротивлений Z	common/smithwindow.cpp
+Admittance grid Y	Сетка проводимостей Y	common/smithwindow.cpp
+Both grids Z and Y	Обе сетки, Z и Y	common/smithwindow.cpp
+VSWR circle:	Окружность КСВ:	common/smithwindow.cpp
+Circle of constant VSWR; 1 - no circle	Окружность постоянного КСВ; 1 — окружности нет	common/smithwindow.cpp
+Z0, ohm:	Z₀, Ом:	common/smithwindow.cpp
+Wave impedance of the port, the same for all frequencies; needed only to show R and X in ohms. 0 - not set	Волновое сопротивление входа, одно на все частоты; нужно только для показа R и X в омах. 0 — не задано	common/smithwindow.cpp
+Calculated by PlanarRT_X	Расчёт ядром PlanarRT_X	common/smithwindow.cpp
+PlanarRT_X writes the reflection of the field H: a metal wall gives +1. The box changes the sign, so that a short circuit is on the left as usual	PlanarRT_X записывает отражение поля H: металлическая стенка даёт +1. Флажок меняет знак, и короткое замыкание оказывается слева, как обычно	common/smithwindow.cpp
+Remove markers	Убрать маркеры	common/smithwindow.cpp
+Print...	Печать…	common/smithwindow.cpp
+Curve	Кривая	common/smithwindow.cpp
+f, GHz	f, ГГц	common/smithwindow.cpp
+Angle, deg	Угол, град	common/smithwindow.cpp
+VSWR	КСВ	common/smithwindow.cpp
+Return loss, dB	Возвратные потери, дБ	common/smithwindow.cpp
+R, ohm	R, Ом	common/smithwindow.cpp
+X, ohm	X, Ом	common/smithwindow.cpp
+Matching analysis...	Анализ согласования…	tmcgrout/mainwindow.cpp
+Matching analysis	Анализ согласования	common/matchwindow.cpp
+Level, dB:	Уровень, дБ:	common/matchwindow.cpp
+Match at f, GHz:	Согласовать на f, ГГц:	common/matchwindow.cpp
+Waveguide width, mm:	Ширина волновода, мм:	common/matchwindow.cpp
+Width of the feeding waveguide between metal walls (mode Hm0); 0 - TEM wave	Ширина подводящего волновода между металлическими стенками (волна Hm0); 0 — волна ТЕМ	common/matchwindow.cpp
+Line eps:	ε линии:	common/matchwindow.cpp
+Permittivity of the filling of the feeding line	Диэлектрическая проницаемость заполнения подводящей линии	common/matchwindow.cpp
+Copy table	Копировать таблицу	common/curvewindow.cpp
+
+# Маркеры обычных графиков и спектр сигнала
+Marker table...	Таблица маркеров…	tmcgrout,tmcros,tmc_dn/mainwindow.cpp
+Remove all markers	Убрать все маркеры	common/graphmarkers.cpp
+Markers	Маркеры	common/graphmarkers.cpp
+Curve:	Кривая:	common/graphmarkers.cpp
+Marker at maximum	Маркер в максимум	common/graphmarkers.cpp
+Marker at minimum	Маркер в минимум	common/graphmarkers.cpp
+Remove	Убрать	common/graphmarkers.cpp
+Remove all	Убрать все	common/graphmarkers.cpp
+Ctrl + click on a curve adds a marker, dragging moves it along the curve, Ctrl + arrow keys move it by one point, right click or Delete removes it. Differences are from marker 1.	Ctrl + щелчок по кривой ставит маркер, перетаскивание ведёт его по кривой, Ctrl + стрелки сдвигают на точку, правый щелчок или Delete убирает. Разности Δ — от маркера 1.	common/graphmarkers.cpp
+Signal spectrum (FFT)...	Спектр сигнала (FFT)…	tmcros/mainwindow.cpp
+Signal spectrum	Спектр сигнала	common/spectrumwindow.cpp
+Spectrogram (time - frequency)...	Спектрограмма (время — частота)…	tmcros/mainwindow.cpp
+Field sensors (E, H, S)...	Датчики поля (E, H, S)…	tmcros/mainwindow.cpp
+Pulse at the sensor (time and spectrum)...	Импульс в датчике (время и спектр)…	tmcros/mainwindow.cpp
+Sensor arc (angle - time)...	Дуга датчиков (угол — время)…	tmcros/mainwindow.cpp
+Resonances from ringing...	Резонансы по звону…	tmcros/mainwindow.cpp
+Divide by:	Делить на:	common/spectrumwindow.cpp
+A window suppresses the side lobes of a signal cut while it is still running and widens the line; a pulse that has died out does not need it	Окно ослабляет боковые лепестки сигнала, обрезанного на ходу, и расширяет линию; затухшему импульсу оно не нужно	common/spectrumwindow.cpp
+Between markers 1 and 2	Между маркерами 1 и 2	common/spectrumwindow.cpp
+Markers are placed on the main graph: Ctrl + click on a curve	Маркеры ставят на основном графике: Ctrl + щелчок по кривой	common/spectrumwindow.cpp
+Part of the signal, ns: from	Участок сигнала, нс: от	common/spectrumwindow.cpp
+to	до	common/spectrumwindow.cpp
+Up to f, GHz:	До f, ГГц:	common/spectrumwindow.cpp
+
+Polar pattern...	Полярная диаграмма…	tmc_dn/mainwindow.cpp
+Open all frequencies...	Открыть все частоты…	tmc_dn/mainwindow.cpp
+Open RCS...	Открыть ЭПР…	tmc_dn/mainwindow.cpp
+Far sensor...	Дальний датчик…	tmc_dn/mainwindow.cpp
+Polar pattern	Полярная диаграмма	common/polarwindow.cpp
+Level at the centre of the chart, dB below the maximum	Уровень в центре диаграммы, дБ ниже максимума	common/polarwindow.cpp
+The beam width is measured at this level; the dashed circle shows it	По этому уровню измеряется ширина луча; он показан штриховой окружностью	common/polarwindow.cpp
+Centre, dB below:	Центр, дБ ниже:	common/polarwindow.cpp
+Width at level, dB:	Ширина по уровню, дБ:	common/polarwindow.cpp
+Level, dB	Уровень, дБ	common/polarwindow.cpp
+
 # Ход расчёта (PlanarRT, правая часть строки состояния). Перед этапом обычно стоит «Step N · » — см. #TEMPLATES
 Preparing the grid	Подготовка сетки	planarrt_common/mainwindow.cpp
 Calculation	Расчёт	planarrt_common/mainwindow.cpp
@@ -683,7 +779,7 @@ Frame	Такт	fieldview_rhi/ui/mainwindow.cpp
 fps	кадр/с	fieldview_rhi/ui/mainwindow.cpp
 contrast ×	контраст ×	fieldview_rhi/ui/mainwindow.cpp
 Frame playback speed	Скорость проигрывания тактов	fieldview_rhi/ui/mainwindow.cpp
-Color and height contrast: auto scale limits are divided by this number (values beyond them get the end color)	Контраст раскраски и высоты: авто-пределы шкалы делятся на это число (значения за пределами — крайним цветом)	fieldview_rhi/ui/mainwindow.cpp
+Color contrast: the color scale limits are divided by this number, so a weak field looks brighter. The height does not change: the whole wave is shown, its peaks are not cut off	Контраст раскраски: пределы шкалы цвета делятся на это число, и слабое поле видно ярче. Высота от него не меняется: волна показана целиком, пики не срезаются	fieldview_rhi/ui/mainwindow.cpp
 Color Levels	Уровни цвета	fieldview_rhi/ui/mainwindow.cpp
 Value From	Значение от	fieldview_rhi/ui/mainwindow.cpp
 FieldView — Field Viewer	FieldView — просмотр полей	fieldview_rhi/ui/mainwindow.cpp
@@ -841,7 +937,7 @@ Auto (“Glow”)	Авто («Свечение»)	fieldview_rhi/ui/parametersdia
 “Wave” (−max … 0 … +max)	«Волна» (−max … 0 … +max)	fieldview_rhi/ui/parametersdialog.cpp
 “Glow” (0 … max)	«Свечение» (0 … max)	fieldview_rhi/ui/parametersdialog.cpp
 20 Level Colors (Custom)	20 цветов уровней (свои)	fieldview_rhi/ui/parametersdialog.cpp
-Smooth, 256 Levels (Otherwise 20)	Плавно, 256 уровней (иначе 20)	fieldview_rhi/ui/parametersdialog.cpp
+Smooth, 256 Levels (Otherwise in Bands)	Плавно, 256 уровней (иначе ступени)	fieldview_rhi/ui/parametersdialog.cpp
 Level Colors… (Set color)	Цвета уровней… (Set color)	fieldview_rhi/ui/parametersdialog.cpp
 Reset (Default)	По умолчанию (Default)	fieldview_rhi/ui/parametersdialog.cpp
 Z Axis Limits (Z axies)	Пределы по оси Z (Z axies)	fieldview_rhi/ui/parametersdialog.cpp
@@ -871,6 +967,28 @@ Fill from Scale:	Заполнить из шкалы:	fieldview_rhi/ui/autocolord
 “Glow”	«Свечение»	fieldview_rhi/ui/autocolordialog.cpp
 Original (FieldView 4.1)	Исходные (FieldView 4.1)	fieldview_rhi/ui/autocolordialog.cpp
 
+# Профиль, сигнал, разность, полный экран
+&Difference from Another Calculation…	&Разность с другим расчётом…	fieldview_rhi/ui/mainwindow.cpp
+P&rofile along a Line…	П&рофиль вдоль линии…	fieldview_rhi/ui/mainwindow.cpp
+S&ignal at a Point…	С&игнал в точке…	fieldview_rhi/ui/mainwindow.cpp
+Scale: Blue-Green-Red	Шкала: сине-зелёно-красная	fieldview_rhi/ui/mainwindow.cpp
+&Full Screen	Во весь &экран	fieldview_rhi/ui/mainwindow.cpp
+Blue-Green-Red	Сине-зелёно-красная	fieldview_rhi/ui/parametersdialog.cpp, autocolordialog.cpp
+Subtract the field of another file on the same grid from this window's field	Вычесть из поля этого окна поле другого файла на той же сетке	fieldview_rhi/ui/mainwindow.cpp
+Field graph along a line; Ctrl and the left mouse button draw it on the field	График поля вдоль линии; Ctrl и левая кнопка мыши проводят её на поле	fieldview_rhi/ui/mainwindow.cpp
+Field graph at a point versus time over all frames; Shift+click chooses the point	График поля в точке от времени по всем тактам; Shift+щелчок выбирает точку	fieldview_rhi/ui/mainwindow.cpp
+The field only, without the menu and toolbars; F11 or Esc to leave	Только поле, без меню и панелей; выход — F11 или Esc	fieldview_rhi/ui/mainwindow.cpp
+Subtract the Field in File	Вычесть поле из файла	fieldview_rhi/ui/mainwindow.cpp
+This is the same file. Choose a file of another calculation.	Это тот же файл. Выберите файл другого расчёта.	fieldview_rhi/ui/mainwindow.cpp
+Profile along a line	Профиль вдоль линии	fieldview/ui/fieldcurves.cpp
+Signal at a point	Сигнал в точке	fieldview/ui/fieldcurves.cpp
+Along X	Вдоль X	fieldview/ui/fieldcurves.cpp
+Along Y	Вдоль Y	fieldview/ui/fieldcurves.cpp
+Keep for comparison	Оставить для сравнения	fieldview/ui/fieldcurves.cpp
+Remove kept	Убрать оставленные	fieldview/ui/fieldcurves.cpp
+Ctrl + left mouse button on the field draws the line	Ctrl + левая кнопка мыши на поле проводит линию	fieldview/ui/fieldcurves.cpp
+Shift + click on the field chooses the point	Shift + щелчок на поле выбирает точку	fieldview/ui/fieldcurves.cpp
+
 # Надписи, которые FieldView РИСУЕТ в области вида (QPainter) — фильтром виджетов не ловятся; для справки
 The field file has not been created yet	Файл поля ещё не создан	fieldview_rhi/app/fieldpane.cpp
 Error reading the field file	Ошибка чтения файла поля	fieldview_rhi/app/fieldpane.cpp
@@ -886,7 +1004,7 @@ OpenGL (not verified)	OpenGL (не проверен)	fieldview_rhi/app/startup.c
 #TEMPLATES
 # Шаблоны: %1…%9 (Qt) и %d/%s/%lg/%.0f/%I64d (ядро). Порядок важен — берётся ПЕРВЫЙ подошедший,
 # поэтому строки отсортированы по длине постоянного текста: длинные (более точные) выше общих вроде «Error: %s».
-<div style='font-size:22px;font-weight:800'>FieldView</div><div style='color:#9fb0c8'>TMC Suite field viewer — version 2.1</div><br>The field computed by the PlanarRT_H and PlanarRT_X kernels, as relief and map by frames,<br>the model topology, the ε layer and plasma (N, Y, B).<br><br>Rendering — Qt RHI%1 (instead of OpenGL 1.x).<br>Successor of Tamic Rt Output Field Viewer 4.1, © 2004 Tamic_soft group.<br>Package author — K. N. Klimov.<br><br><a href='https://www.tamic.ru'>www.tamic.ru</a>	<div style='font-size:22px;font-weight:800'>FieldView</div><div style='color:#9fb0c8'>Просмотр полей пакета TMC Suite — версия 2.1</div><br>Поле, посчитанное ядрами PlanarRT_H и PlanarRT_X, рельефом и картой по тактам,<br>топология модели, слой ε и плазма (N, Y, B).<br><br>Вывод — Qt RHI%1 (вместо OpenGL 1.x).<br>Наследник Tamic Rt Output Field Viewer 4.1, © 2004 Tamic_soft group.<br>Автор пакета — К. Н. Климов.<br><br><a href='https://www.tamic.ru'>www.tamic.ru</a>	fieldview_rhi/ui/mainwindow.cpp
+<div style='font-size:22px;font-weight:800'>FieldView</div><div style='color:#9fb0c8'>TMC Suite field viewer — version 2.2</div><br>The field computed by the PlanarRT_H and PlanarRT_X kernels, as relief and map by frames,<br>the model topology, the ε layer and plasma (N, Y, B).<br><br>Rendering — Qt RHI%1 (instead of OpenGL 1.x).<br>Successor of Tamic Rt Output Field Viewer 4.1, © 2004 Tamic_soft group.<br>Package author — K. N. Klimov.<br><br><a href='https://www.tamic.ru'>www.tamic.ru</a>	<div style='font-size:22px;font-weight:800'>FieldView</div><div style='color:#9fb0c8'>Просмотр полей пакета TMC Suite — версия 2.2</div><br>Поле, посчитанное ядрами PlanarRT_H и PlanarRT_X, рельефом и картой по тактам,<br>топология модели, слой ε и плазма (N, Y, B).<br><br>Вывод — Qt RHI%1 (вместо OpenGL 1.x).<br>Наследник Tamic Rt Output Field Viewer 4.1, © 2004 Tamic_soft group.<br>Автор пакета — К. Н. Климов.<br><br><a href='https://www.tamic.ru'>www.tamic.ru</a>	fieldview_rhi/ui/mainwindow.cpp
 Xmax < Xmin for block %d, or the rectangular is behind borders of a box, i.e. it is necessary to change X_min and X_max of a rectangular or displacement on an axis X in section #LINK_LIST	Xmax < Xmin для блока %d, или прямоугольник выходит за границы области: измените X_min и X_max прямоугольника или смещение по оси X в разделе #LINK_LIST	win_src/kernels/planarrt_h+x/
 Ymax < Ymin for block %d, or the rectangular is behind borders of a box, i.e. it is necessary to change Y_min and Y_max of a rectangular or displacement on an axis Y in section #LINK_LIST	Ymax < Ymin для блока %d, или прямоугольник выходит за границы области: измените Y_min и Y_max прямоугольника или смещение по оси Y в разделе #LINK_LIST	win_src/kernels/planarrt_h+x/
 <br><span style="color:%1">Test grid %2×%2: the video card is about <b style="color:%3">×%4</b> faster than the processor (%5 threads); memory bandwidth %6 GB/s.</span>	<br><span style="color:%1">Тестовая сетка %2×%2: видеокарта примерно в <b style="color:%3">×%4</b> быстрее процессора (%5 потоков); пропускная способность памяти %6 ГБ/с.</span>	gui_common/compute/computedialog.cpp (часть общего HTML подробностей)
@@ -1001,6 +1119,9 @@ Calculation %1%	Расчёт %1%	planarrt_common/mainwindow.cpp
 %1 failed: %2 (%3)	%1: ошибка %2 (%3)	gui_common/compute/tmccompute.cpp
 Level %1 Color	Цвет уровня %1	fieldview_rhi/ui/autocolordialog.cpp
 %1\nin folder %2	%1\nв папке %2	fieldview_rhi/app/fieldpane.cpp (рисуется)
+Waiting for FieldView to read the field	Жду, пока FieldView прочитает поле	win_src/kernels/planarrt_h+x/
+Calculated %d of %d steps, skipped because of errors in the task: %s; errors in the calculation: %s	Посчитано шагов: %d из %d, пропущены из-за ошибок в задании: %s; ошибки расчёта: %s	win_src/kernels/planarrt_h+x/
+Calculated %d of %d steps, skipped because of errors in the task: %s	Посчитано шагов: %d из %d, пропущены из-за ошибок в задании: %s	win_src/kernels/planarrt_h+x/
 Finish step %d	Шаг %d завершён	win_src/kernels/planarrt_h+x/
 video card %1	видеокарта %1	gui_common/compute/tmccompute.cpp
 ·  window %1×%2	·  окно %1×%2	fieldview_rhi/app/fieldpane.cpp (рисуется)
@@ -1039,3 +1160,125 @@ OpenCL.framework is present, but it reports no OpenCL platform. On macOS, OpenCL
 OpenCL works, but no video card was found among its devices. On macOS, OpenCL and the video card drivers are part of the system: nothing needs to be installed separately, and drivers from the NVIDIA or AMD sites are not used. They are updated together with macOS (<i>System Settings → General → Software Update</i>). After the update press <b>Check again</b>.	OpenCL работает, но среди его устройств нет видеокарты. В macOS OpenCL и драйверы видеокарт входят в систему: отдельно ничего устанавливать не нужно, драйверы с сайтов NVIDIA и AMD не используются. Они обновляются вместе с macOS (<i>Системные настройки → Основные → Обновление ПО</i>). После обновления нажмите <b>Проверить снова</b>.	gui_common/compute/tmccompute.cpp (macOS)
 Video cards were found, but none of them supports double precision (cl_khr_fp64), which the calculation needs. On Macs with Apple silicon (M1 and later) the built-in graphics has no double precision in OpenCL; Intel-based Macs with an AMD Radeon video card have it. The calculation runs on the processor.	Видеокарты найдены, но ни одна не поддерживает двойную точность (cl_khr_fp64), которая нужна для расчёта. На маках с процессором Apple (M1 и новее) у встроенной графики нет двойной точности в OpenCL; на маках с Intel и видеокартой AMD Radeon она есть. Расчёт идёт на процессоре.	gui_common/compute/tmccompute.cpp (macOS)
 The self-test on the video card failed. On macOS the video card driver is part of the system: update macOS (<i>System Settings → General → Software Update</i>) and press <b>Check again</b>.	Самопроверка на видеокарте не пройдена. В macOS драйвер видеокарты входит в систему: обновите macOS (<i>Системные настройки → Основные → Обновление ПО</i>) и нажмите <b>Проверить снова</b>.	gui_common/compute/computedialog.cpp (macOS)
+Field &Sensors	Датчи&ки поля	fieldview_rhi/ui/mainwindow.cpp
+Show field sensors: points, arcs and lines with names	Показывать датчики поля: точки, дуги и линии с именами	fieldview_rhi/ui/mainwindow.cpp
+Field sensors	Датчики поля	fieldview_rhi/ui/parametersdialog.cpp
+&Map of |Field| Maximums	&Карта максимумов |поля|	fieldview_rhi/ui/mainwindow.cpp
+The largest |field| of every node over all frames: shows where the pulses add up	Наибольшее |поле| каждого узла за все такты: видно, где импульсы сложились	fieldview_rhi/ui/mainwindow.cpp
+
+# Полярная S, две оси Y, матрицы Z, Y, ABCD
+S21 on a polar chart...	S21 на полярной диаграмме…	common/elementwindows.cpp, networkwindow.cpp
+|S| in dB and phase together...	|S| в дБ и фаза вместе…	common/elementwindows.cpp, networkwindow.cpp
+Z, Y, ABCD, non-reciprocity...	Z, Y, ABCD, невзаимность…	common/elementwindows.cpp, networkwindow.cpp
+Polar chart of S	S на полярной диаграмме	common/elementwindows.cpp, networkwindow.cpp
+|S| and phase on one graph	|S| и фаза на одном графике	common/elementwindows.cpp, networkwindow.cpp
+Z, Y, ABCD, non-reciprocity	Z, Y, ABCD, невзаимность	common/elementwindows.cpp, networkwindow.cpp
+Linear scale	Линейный масштаб	common/elementwindows.cpp, networkwindow.cpp
+Decibels	Децибелы	common/elementwindows.cpp, networkwindow.cpp
+Range, dB:	Диапазон, дБ:	common/elementwindows.cpp, networkwindow.cpp
+|S|, dB	|S|, дБ	common/elementwindows.cpp, networkwindow.cpp
+Phase, deg	Фаза, град	common/elementwindows.cpp, networkwindow.cpp
+Phase -180 ... +180 deg	Фаза −180 … +180°	common/elementwindows.cpp, networkwindow.cpp
+Continuous phase	Непрерывная фаза	common/elementwindows.cpp, networkwindow.cpp
+Logarithmic frequency axis	Логарифмическая ось частоты	common/elementwindows.cpp, networkwindow.cpp
+Left axis:	Левая ось:	common/elementwindows.cpp, networkwindow.cpp
+Right axis:	Правая ось:	common/elementwindows.cpp, networkwindow.cpp
+Impedance matrix Z	Матрица сопротивлений Z	common/elementwindows.cpp, networkwindow.cpp
+Admittance matrix Y	Матрица проводимостей Y	common/elementwindows.cpp, networkwindow.cpp
+Transfer matrix ABCD	Матрица передачи ABCD	common/elementwindows.cpp, networkwindow.cpp
+Non-reciprocity: S21 and S12	Невзаимность: S21 и S12	common/elementwindows.cpp, networkwindow.cpp
+Re and Im	Re и Im	common/elementwindows.cpp, networkwindow.cpp
+Magnitude and phase	Модуль и фаза	common/elementwindows.cpp, networkwindow.cpp
+File:	Файл:	common/elementwindows.cpp, networkwindow.cpp
+Port 1:	Вход 1:	common/elementwindows.cpp, networkwindow.cpp
+Port 2:	Вход 2:	common/elementwindows.cpp, networkwindow.cpp
+Show:	Показать:	common/elementwindows.cpp, networkwindow.cpp
+S12 and S22:	S12 и S22:	common/elementwindows.cpp, networkwindow.cpp
+Table at f, GHz:	Таблица на f, ГГц:	common/elementwindows.cpp, networkwindow.cpp
+S12 and S22 need a calculation with port 2 excited: in the same file or in another one	Для S12 и S22 нужен расчёт с возбуждённым входом 2: в этом же файле или в другом	common/elementwindows.cpp, networkwindow.cpp
+Wave impedance of both ports, the same for all frequencies. 0 - not set: the values are relative to it	Волновое сопротивление обоих входов, одно для всех частот. 0 — не задано: величины в долях него	common/elementwindows.cpp, networkwindow.cpp
+PNG, JPG, BMP or vector SVG and PDF for papers	PNG, JPG, BMP или векторные SVG и PDF для статей	common/elementwindows.cpp, networkwindow.cpp
+
+# Рефлектограмма и временное окно (TMCROS), карта «частота – угол» (TMC_DN)
+Reflections along the length, time gate...	Рефлектограмма и временное окно…	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Reflections along the length, time gate	Рефлектограмма и временное окно	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Reflections along the length	Отражения по длине	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Signal and time gate	Сигнал и окно	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+S versus frequency: all and in the gate	S по частоте: всё и в окне	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Suppress side lobes	Подавить боковые выбросы	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+On: false peaks next to a strong reflection are 31 dB below it. Off: peaks are narrower, false ones are only 13 dB below	Включено: ложные пики рядом с сильным отражением слабее его на 31 дБ. Выключено: пики уже, но ложные слабее лишь на 13 дБ	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Frequencies where the incident pulse is weaker than this are not used. A lower level gives a wider band and a sharper picture, but more noise	Частоты, где падающий импульс слабее этого уровня, не учитываются. Чем уровень ниже, тем шире полоса и резче картина, но больше шума	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Signal:	Сигнал:	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Band level, dB:	Полоса по уровню, дБ:	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+First reflection	Первое отражение	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+No gate	Без окна	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Time gate, ns: from	Окно, нс: от	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+0 - TEM wave (no dispersion), 1 - Hm0 with m = 1, and so on	0 — волна ТЕМ (без дисперсии), 1 — волна Hm0 с m = 1 и т. д.	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Feeding line: mode	Подводящая линия: волна	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+width, mm:	ширина, мм:	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+eps:	ε:	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Pattern versus frequency (map)...	Карта «частота – угол»…	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Pattern versus frequency	Диаграмма по частоте	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Map: angle - frequency	Карта «угол – частота»	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Surface: angle - frequency	Поверхность «угол – частота»	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Beam direction and width	Направление и ширина луча	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Level in one direction	Уровень в одном направлении	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+0 dB - maximum of each frequency	0 дБ — максимум каждой частоты	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+0 dB - maximum of all frequencies	0 дБ — общий максимум	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Angle, deg:	Угол, град:	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+Beam width at, dB:	Ширина луча по уровню, дБ:	common/tdrwindow.cpp, tmc_dn/freqmapwindow.cpp
+
+# Расстояние до неоднородности (TMCGROUT), КНД от частоты (TMC_DN), имя файла в подписи кривой
+Distance to a discontinuity (from S11)...	Расстояние до неоднородности (по S11)…	common/faultwindow.cpp, common/curvename.cpp, tmc_dn/freqmapwindow.cpp
+Distance to a discontinuity (from S11)	Расстояние до неоднородности (по S11)	common/faultwindow.cpp, common/curvename.cpp, tmc_dn/freqmapwindow.cpp
+Reflection coefficient	Коэффициент отражения	common/faultwindow.cpp, common/curvename.cpp, tmc_dn/freqmapwindow.cpp
+File name in the curve label	Имя файла в подписи кривой	common/faultwindow.cpp, common/curvename.cpp, tmc_dn/freqmapwindow.cpp
+task data	данные задания	common/curvename.cpp
+Those that differ	Которые различаются	common/curvename.cpp
+All: .tpl, N, nu, B, DELTA	Все: .tpl, N, ν, B, DELTA	common/curvename.cpp
+When there are several files	Когда файлов несколько	common/faultwindow.cpp, common/curvename.cpp, tmc_dn/freqmapwindow.cpp
+Always	Всегда	common/faultwindow.cpp, common/curvename.cpp, tmc_dn/freqmapwindow.cpp
+Never	Никогда	common/faultwindow.cpp, common/curvename.cpp, tmc_dn/freqmapwindow.cpp
+Directivity versus frequency...	КНД от частоты…	common/faultwindow.cpp, common/curvename.cpp, tmc_dn/freqmapwindow.cpp
+Directivity	КНД	common/faultwindow.cpp, common/curvename.cpp, tmc_dn/freqmapwindow.cpp
+Comparison with the exact solution (flat layers)	Сравнение с точным решением (плоские слои)	common/referencewindow.cpp
+Comparison with the exact solution...	Сравнение с точным решением…	TMCGROUT
+Power balance and efficiency	Баланс мощности и КПД	common/balancewindow.cpp
+Power balance and efficiency...	Баланс мощности и КПД…	TMCGROUT
+Absorbed power, %	Поглощённая мощность, %	common/referencewindow.cpp
+0 - TEM wave, no cutoff	0 — волна ТЕМ, без отсечки	common/referencewindow.cpp
+Guide width, mm:	Ширина тракта, мм:	common/referencewindow.cpp
+before the layers, mm:	до слоёв, мм:	common/referencewindow.cpp
+after them, mm:	после них, мм:	common/referencewindow.cpp
+Layers from input 1 to input 2:	Слои от входа 1 к входу 2:	common/referencewindow.cpp
+Take from the task	Взять из задания	common/referencewindow.cpp
+Add a layer	Добавить слой	common/referencewindow.cpp
+Remove the layer	Убрать слой	common/referencewindow.cpp
+Excited input:	Возбуждённый вход:	common/balancewindow.cpp
+Family of curves over N, B, nu	Семейство кривых по N, B, ν	common/familywindow.cpp
+Family of curves over N, B, nu...	Семейство кривых по N, B, ν…	TMCGROUT
+Curves over frequency	Кривые от частоты	common/familywindow.cpp
+Over the parameter at one frequency	От параметра на одной частоте	common/familywindow.cpp
+Color map	Цветная карта	common/familywindow.cpp
+Parameter:	Параметр:	common/familywindow.cpp
+Frequency, GHz:	Частота, ГГц:	common/familywindow.cpp
+Absorbed Power Ma&p	Карта по&глощаемой мощности	fieldview_rhi/ui/mainwindow.cpp
+Where power is lost: σ|E|²/2 from the .AMP amplitude file or energy over the frames shown; needs losses and the X kernel topology	Где теряется мощность: σ|E|²/2 по файлу амплитуды .AMP или энергия за показанные такты; нужны потери и топология ядра X	fieldview_rhi/ui/mainwindow.cpp
+f_p/f — plasma frequency to the calculation frequency	f_p/f — плазменная частота к частоте расчёта	fieldview_rhi/ui/mainwindow.cpp
+Wave ε in a magnetized plasma	ε волны в подмагниченной плазме	fieldview_rhi/ui/mainwindow.cpp
+σ — conductivity, S/m	σ — проводимость, См/м	fieldview_rhi/ui/mainwindow.cpp
+&Cutoff Line (ε = 0)	Линия &отсечки (ε = 0)	fieldview_rhi/ui/mainwindow.cpp
+The boundary beyond which a wave does not propagate in the plasma, over the field	Граница, за которой волна в плазме не распространяется, поверх поля	fieldview_rhi/ui/mainwindow.cpp
+Wave ε with B	ε волны при B	fieldview_rhi/ui/parametersdialog.cpp
+σ — conductivity	σ — проводимость	fieldview_rhi/ui/parametersdialog.cpp
+Animation over the S&eries Parameter	Анимация по параметру с&ерии	fieldview_rhi/ui/mainwindow.cpp
+The field of all variants of the series in order: how the picture changes as N, B, ν or ε grows	Поле всех вариантов серии по порядку: как меняется картина с ростом N, B, ν или ε	fieldview_rhi/ui/mainwindow.cpp
+Travelling &Wave	Бегущая &волна	fieldview_rhi/ui/mainwindow.cpp
+&Amplitude (No Motion)	&Амплитуда (без движения)	fieldview_rhi/ui/mainwindow.cpp
+Series: show the amplitude of the field, the wave does not move	Серия: показывать амплитуду поля, волна не движется	fieldview_rhi/ui/mainwindow.cpp
+The Series Shows	Серия показывает	fieldview_rhi/ui/mainwindow.cpp
+Series: show the motion of the wave, not the amplitude; .FAZ files are needed next to the .AMP files	Серия: показывать движение волны, а не амплитуду; рядом с файлами .AMP нужны файлы .FAZ	fieldview_rhi/ui/mainwindow.cpp
+per variant, s	на вариант, с	fieldview_rhi/ui/mainwindow.cpp
+How many seconds to show each variant of the series	Сколько секунд показывать каждый вариант серии	fieldview_rhi/ui/mainwindow.cpp
+Scale properties...	Свойства шкалы…	fieldview_rhi/ui/mainwindow.cpp
+Scale type, your own scale, bands and limits; the same as a double click on the scale in the picture	Вид шкалы, своя шкала, ступени и пределы; то же — двойной щелчок по шкале на рисунке	fieldview_rhi/ui/mainwindow.cpp
