@@ -3,11 +3,16 @@ set(GUI_SOURCES
     main.cpp
     dtheme.cpp
     startwindow.cpp
+    recenttasks.cpp
     mainwindow.cpp
     geometryview.cpp
     propertypanel.cpp
     runplanpage.cpp
     calculatordialog.cpp
+    plasmabandstrip.cpp
+    profiledialog.cpp
+    seriesdialog.cpp
+    modedialog.cpp
     issuedialog.cpp
     shapedialog.cpp
     epstabledialog.cpp
@@ -24,6 +29,8 @@ set(GUI_SOURCES
     meshview.cpp
     import3ddialog.cpp
     wheelguard.cpp
+    kernelrun.cpp
+    focuswindow.cpp
     resources.qrc
 )
 
@@ -33,7 +40,7 @@ qt_add_big_resources(GUI_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../../data/kits/kit
 
 add_executable(TplDesigner ${GUI_SOURCES})
 # tmc_ui_base — общее с программами пакета: шрифты, окно «О программе», язык интерфейса.
-target_link_libraries(TplDesigner PRIVATE tpl_core tmc_ui_base Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
+target_link_libraries(TplDesigner PRIVATE tpl_core tmc_viewer_ui tmc_ui_base tmc_kernel_link tmc_compute Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets)
 target_include_directories(TplDesigner PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # Пакет TplDesigner.app: так его ищут ядра; пользователь видит имя «TPL Designer».

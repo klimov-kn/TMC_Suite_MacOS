@@ -3,7 +3,7 @@
 ///        `<имя>_step.h`, конвейер заданий по частотам, запись чисел без экспоненты.
 ///
 /// Часть ядра редактора заданий. Все функции чистые: получают `Project` и возвращают
-/// текст в Unicode; на диск его пишет `writeTask` (CP1251, CRLF).
+/// текст в Unicode; на диск его пишет `writeTask` (UTF-8, CRLF).
 /// @see https://www.tamic.ru/docs/code/tpl-designer.html#emitter
 #pragma once
 
@@ -17,6 +17,9 @@ namespace tpl {
 /// Метка служебной строки углового свипа в шапке задания. По ней чтение
 /// восстанавливает свип (см. `sweepHeader` в emitter.cpp).
 inline constexpr const char *kSweepMarker = "@TPLD-SWEEP";
+
+/// Начало служебной строки шапки с частотами столкновений и tg δ.
+inline constexpr const char *kLossMarker = "@TPLD-LOSS";
 
 /// Макро-версия задания: файлы обязаны лежать рядом.
 struct MacroFiles {
@@ -48,7 +51,7 @@ struct Diagnostics {
 /// 20 входов), имена выходных файлов, номера блоков, геометрию фигур, плазму и профиль
 /// eps, порты (eps входа > 0, плоскость внутри области и в своей половине, окно
 /// пассивного порта, сигнал из файла), конвейер, варианты, угловой свип, размещение
-/// на сетке (`checkPlacement`) и символы описания вне CP1251.
+/// на сетке (`checkPlacement`).
 /// @param[in] p  задание
 /// @return Ошибки и предупреждения; `ok()` — файл можно писать.
 /// @see https://www.tamic.ru/docs/code/tpl-designer.html#validate
@@ -104,7 +107,7 @@ QVector<TaskChunk> emitChunks(const Project &p);
 
 /// Выражение для параметра Amp блока INPUT_*.
 ///
-/// Ядро считает a = Amp(t,f)*sin(2*pi*FREQ*t + Faza(t,f)) и режет резким окном.
+/// Ядро считает a = Amp(t,f)*sin(2*pi*FREQ*t - Faza(t,f)) и режет резким окном.
 /// Amp — не число, а выражение от t (нс) и f (ГГц): огибающая живёт здесь.
 /// Интерпретатор понимает abs/exp/log/sin/cos/tan/sqrt/sinh/cosh/tanh/asin/acos/atan/log10
 /// (строчными, со скобкой) и степень '^'.

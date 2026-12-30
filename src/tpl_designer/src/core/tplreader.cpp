@@ -17,6 +17,7 @@
 #include "cp1251.h"
 #include "emitter.h"
 #include "expr.h"
+#include "physics.h"
 #include "placement.h"
 
 #include <QDir>
@@ -678,6 +679,8 @@ struct RawOutput {
     QString pFile;
     /// Начало окна ДН, нс.
     double pTMin = 0.0, pTMax = 0.0;
+    /// Датчики поля; координаты в мм, номера ещё не заданы.
+    QVector<Sensor> sensors;
 };
 /// @var RawOutput::sTMax
 /// Конец окна S-матрицы, нс.
@@ -997,6 +1000,40 @@ void parseOutput(const Ctx &ctx, const QStringList &lines, int firstLine, const 
 
         if (matchKey(t, QLatin1String("FILE"), &rest)) {
             o->file = splitParams(rest).value(0);
+        } else if (matchKey(t, QLatin1String("SENSOR_ARC"), &rest) || matchKey(t, QLatin1String("SENSOR_LINE"), &rest)
+                   || matchKey(t, QLatin1String("SENSOR"), &rest)) {
+            Sensor s;
+            s.kind = t.startsWith(QLatin1String("SENSOR_ARC")) ? Sensor::Kind::Arc
+                     : t.startsWith(QLatin1String("SENSOR_LINE")) ? Sensor::Kind::Line : Sensor::Kind::Point;
+            const QStringList v = splitParams(rest);
+            const auto num = [&](int k, const QString &what, double unit) {
+                return evalOr(ctx, ln, what, v.value(k), parm.angle, 0.0) * unit;
+            };
+            const QString where = tpl::tr("координата датчика", "sensor coordinate");
+            s.name = v.value(0);
+            s.a = QPointF(num(1, where, parm.longToMm), num(2, where, parm.longToMm));
+            int last = 3;
+            if (s.kind == Sensor::Kind::Arc) {
+                const QString angle = tpl::tr("угол дуги датчиков", "angle of the sensor arc");
+                s.r = num(3, tpl::tr("радиус дуги датчиков", "radius of the sensor arc"), parm.longToMm);
+                s.fiMin = num(4, angle, 1.0);
+                s.fiMax = num(5, angle, 1.0);
+                s.fiStep = num(6, angle, 1.0);
+                last = 7;
+            } else if (s.kind == Sensor::Kind::Line) {
+                s.b = QPointF(num(3, where, parm.longToMm), num(4, where, parm.longToMm));
+                last = 5;
+            }
+            const QStringList show = v.value(last).toUpper().split(QLatin1Char(','), Qt::SkipEmptyParts);
+            if (!show.isEmpty()) {
+                s.showE = s.showH = s.showS = false;
+                for (const QString &word : show) {
+                    s.showE |= word.trimmed() == QLatin1String("E");
+                    s.showH |= word.trimmed() == QLatin1String("H");
+                    s.showS |= word.trimmed() == QLatin1String("S");
+                }
+            }
+            o->sensors << s;
         } else if (matchKey(t, QLatin1String("FIELD_DISTRIBUTION_M"), &rest)
                    || matchKey(t, QLatin1String("FIELD_DISTRIBUTION"), &rest)) {
             o->patternInMemory = t.startsWith(QLatin1String("FIELD_DISTRIBUTION_M"));
@@ -1380,6 +1417,7 @@ void applyMaterial(const Ctx &ctx, int line, const QString &first, const QString
     if (expr == QLatin1String("METAL"))         { s->material = Material::Metal;    return; }
     if (expr == QLatin1String("MAGNETIC"))      { s->material = Material::Magnetic; return; }
     if (expr == QLatin1String("ABSORBER"))      { s->material = Material::Absorber; return; }
+    if (expr == QLatin1String("ABSORBER_IDEAL")) { s->material = Material::AbsorberIdeal; return; }
 
     s->material = Material::Dielectric;
     const auto add = evalExpression(expr, angle);
@@ -1493,7 +1531,9 @@ QString shapeKey(const Shape &s)
                        QString::number(int(s.plasma.hasN)), num(s.plasma.n), s.plasma.nFile,
                        QString::number(int(s.plasma.hasB)), num(s.plasma.b), s.plasma.bFile,
                        QString::number(int(s.plasma.hasY)), num(s.plasma.y), s.plasma.yFile,
-                       QString::number(int(s.plasma.hasS)), num(s.plasma.s)}
+                       QString::number(int(s.plasma.hasS)), num(s.plasma.s),
+                       QString::number(int(s.plasma.hasNu)), num(s.plasma.nu), num(s.tanD),
+                       s.plasma.nFormula, s.plasma.bFormula, s.plasma.yFormula, s.plasma.sFormula}
         .join(QLatin1Char('|'));
 }
 
@@ -1673,19 +1713,6 @@ bool restoreFileSignal(const Ctx &ctx, int line, const QString &ampExpr, Port *p
     t.points = parseSigPoints(text);
     t.tableTones = parseSigTones(text);
     port->signal.wave = t;
-    if (t.tableTones.size() > kMaxFreqs) {
-        ctx.warn(line, tpl::tr("в файле «%1» строка #FREQ называет %2, а пакет берёт "
-                               "не больше %3: обработаются первые %3, остальные %4 "
-                               "будут отброшены",
-                               "in file '%1' the #FREQ line names %2, but the package takes at "
-                               "most %3: the first %3 will be processed, the remaining %4 will be "
-                               "discarded")
-                           .arg(fileName,
-                                plural(int(t.tableTones.size()), tpl::tr("тон", "tone"),
-                                       tpl::tr("тона", "tones"), tpl::tr("тонов", "tones")))
-                           .arg(kMaxFreqs)
-                           .arg(t.tableTones.size() - kMaxFreqs));
-    }
     if (t.points.size() < 2) {
         ctx.warn(line, tpl::tr("в файле «%1» меньше двух точек — ядро его не примет",
                                "file '%1' has fewer than two points - the kernel will not accept "
@@ -1719,6 +1746,21 @@ void restoreSignal(const Ctx &ctx, int line, const QString &ampExpr, const QStri
     static const QRegularExpression gauss(
         QStringLiteral("^\\s*(.+?)\\*exp\\(\\s*-\\s*\\(\\(t-(.+?)\\)/(.+?)\\)\\*"
                        "\\(\\(t-(.+?)\\)/(.+?)\\)\\s*\\)\\s*$"));
+
+    // Плавный импульс: огибающая и фаза узнаются вместе — гребень несущей стоит на вершине.
+    static const QRegularExpression smooth(
+        QStringLiteral("^\\s*([^*()]+)\\*\\(0\\.5-0\\.5\\*cos\\(6\\.28318530717959\\*\\(t-([^()]+)\\)/([^()]+)\\)\\)\\s*$"));
+    static const QRegularExpression crest(QStringLiteral("^\\s*([^*()]+)-1\\.5707963267949\\+6\\.28318530717959\\*f\\*([^*()]+?)\\s*$"));
+    const QRegularExpressionMatch bell = smooth.match(ampExpr), top = crest.match(fazaExpr);
+    if (bell.hasMatch() && top.hasMatch() && parm.angle == AngleUnit::Radian && std::fabs(parm.timeToNs - 1) < 1e-12
+        && std::fabs(parm.freqToGHz - 1) < 1e-12) {
+        port->signal.shape = SignalShape::Smooth;
+        port->signal.amplitude = evalOr(ctx, line, tpl::tr("амплитуду", "the amplitude"), bell.captured(1), parm.angle, 1.0);
+        port->signal.duration = evalOr(ctx, line, tpl::tr("длительность импульса", "the pulse duration"), bell.captured(3), parm.angle, 1.0);
+        port->signal.center = evalOr(ctx, line, tpl::tr("центр импульса", "the pulse centre"), top.captured(2), parm.angle, 0.0);
+        port->signal.phase = evalOr(ctx, line, tpl::tr("фазу входа", "the port phase"), top.captured(1), parm.angle, 0.0);
+        return;
+    }
 
     port->signal.phase = fazaExpr.trimmed().isEmpty()
                              ? 0.0
@@ -1857,6 +1899,132 @@ private:
     bool m_single = true;     ///< на каждой частоте значение одно
     bool m_varies = false;    ///< между частотами значения разные
 };
+
+/// Потери, заданные физически (служебная строка `! @TPLD-LOSS`, см. `lossMarker` в emitter.cpp).
+struct LossMarker {
+    QHash<int, double> nu;   ///< блок N -> частота столкновений, 1/с
+    QHash<int, double> tanD; ///< блок eps -> tg δ
+};
+
+/// @brief Ищет в тексте строку `! @TPLD-LOSS nu=5:1e10,...; tand=3:0.01,...`.
+/// @param[in] src  исходный текст задания
+/// @return Номера блоков со значениями; пусто — строки нет
+LossMarker readLossMarker(const QString &src)
+{
+    LossMarker m;
+    static const QRegularExpression re(
+        QStringLiteral("^!\\s*%1\\s+nu=([^;]*);\\s*tand=(\\S*)").arg(QLatin1String(kLossMarker)),
+        QRegularExpression::MultilineOption);
+    const QRegularExpressionMatch hit = re.match(src);
+    if (!hit.hasMatch())
+        return m;
+    const auto read = [](const QString &list, QHash<int, double> *out) {
+        for (const QString &item : list.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+            bool okId = false, okValue = false;
+            const int id = item.section(QLatin1Char(':'), 0, 0).trimmed().toInt(&okId);
+            const double v = item.section(QLatin1Char(':'), 1).trimmed().toDouble(&okValue);
+            if (okId && okValue && v > 0.0)
+                out->insert(id, v);
+        }
+    };
+    read(hit.captured(1), &m.nu);
+    read(hit.captured(2), &m.tanD);
+    return m;
+}
+
+/// @brief Возвращает фигуре столкновения ν вместо пары N', σ, записанной на частоте `f`.
+/// @param[in,out] pl  плазма из файла; меняется только при успехе
+/// @param[in]     nu  ν из служебной строки, 1/с
+/// @param[in]     f   частота шага, ГГц
+/// @return false — числа в блоках не те, что пишет `projectAtFreq` (их правили руками)
+bool restoreCollisions(Plasma *pl, double nu, double f)
+{
+    if (!pl->hasN || !pl->hasS || !pl->nFile.isEmpty() || !(f > 0.0))
+        return false;
+    // Семь цифр: в файле их десять, и ошибка округления не должна попасть в поле ввода.
+    const auto tidy = [](double v) { return QString::number(v, 'g', 7).toDouble(); };
+    // σ до замены: число или формула; остаток меньше погрешности записи — это ноль.
+    const auto setOwn = [&](double own, double added) {
+        pl->sFormula.clear();
+        pl->s = std::fabs(own) > 1e-6 * added ? tidy(own) : 0.0;
+        pl->hasS = pl->s != 0.0;
+    };
+    const double z = nu / (kTwoPi * f * 1e9);
+    if (pl->nFormula.isEmpty()) {
+        const double n = tidy(pl->n * (1.0 + z * z));
+        const double added = collisionLoss(n, nu, f).sigma;
+        static const QRegularExpression sum(QStringLiteral("^([0-9.eE+-]+)\\+\\((.*)\\)$"));
+        const QRegularExpressionMatch m = sum.match(pl->sFormula);
+        if (!pl->sFormula.isEmpty()) {
+            if (!m.hasMatch() || std::fabs(m.captured(1).toDouble() / added - 1.0) > 1e-6)
+                return false;
+            pl->sFormula = m.captured(2);
+        } else {
+            if (pl->s < added * (1.0 - 1e-6))
+                return false;
+            setOwn(pl->s - added, added);
+        }
+        pl->n = n;
+    } else {
+        // «0.93*(формула)» и «[своя σ+]k*(формула)».
+        static const QRegularExpression scaled(QStringLiteral("^([0-9.eE+-]+)\\*\\((.*)\\)$"));
+        const QRegularExpressionMatch m = scaled.match(pl->nFormula);
+        const CollisionLoss unit = collisionLoss(1.0, nu, f);
+        if (!m.hasMatch() || std::fabs(m.captured(1).toDouble() / unit.n - 1.0) > 1e-6)
+            return false;
+        const QString tail = QStringLiteral("*(%1)").arg(m.captured(2));
+        if (!pl->sFormula.endsWith(tail))
+            return false;
+        QString own = pl->sFormula.chopped(tail.size());
+        const int plus = int(own.lastIndexOf(QLatin1Char('+')));
+        if (std::fabs(own.mid(plus + 1).toDouble() / unit.sigma - 1.0) > 1e-6)
+            return false;
+        own.truncate(std::max(plus, 0));
+        if (own.startsWith(QLatin1Char('(')) && own.endsWith(QLatin1Char(')')))
+            own = own.mid(1, own.size() - 2);
+        setPlasmaField(own, &pl->s, &pl->sFormula);
+        pl->hasS = !own.isEmpty();
+        pl->nFormula = m.captured(2);
+    }
+    pl->hasNu = true;
+    pl->nu = nu;
+    return true;
+}
+
+/// Возвращает фигурам шага потери так, как их задал пользователь: ν и tg δ.
+///
+/// В файле на каждой частоте стоят равносильные числа (`projectAtFreq`), и без этого одна фигура
+/// свипа рассыпалась бы на варианты.
+/// @param[in,out] st  модель шага
+/// @param[in]     m   служебная строка
+/// @return false — хотя бы у одной фигуры числа не сошлись, она оставлена как в файле
+bool restoreLoss(StepModel *st, const LossMarker &m)
+{
+    bool ok = true;
+    for (Shape &s : st->shapes)
+        if (m.nu.contains(s.id))
+            ok &= restoreCollisions(&s.plasma, m.nu.value(s.id), st->freq);
+    for (int i = 0; i < st->shapes.size(); ++i) {
+        const double tanD = m.tanD.value(st->shapes[i].id);
+        if (!(tanD > 0.0))
+            continue;
+        const double sigma = sigmaForLossTangent(tanD, st->shapes[i].eps, st->freq);
+        const QString geo = shapeGeometryKey(st->shapes[i]);
+        bool found = false;
+        for (int j = 0; j < st->shapes.size() && !found; ++j) {
+            const Plasma &pl = st->shapes[j].plasma;
+            found = j != i && pl.hasS && !pl.hasN && !pl.hasB && !pl.hasY && pl.sFormula.isEmpty()
+                    && std::fabs(pl.s - sigma) <= 1e-6 * sigma && shapeGeometryKey(st->shapes[j]) == geo;
+            if (!found)
+                continue;
+            st->shapes[i].tanD = tanD;
+            st->shapes.removeAt(j);
+            i -= j < i;
+        }
+        ok &= found;
+    }
+    return ok;
+}
 
 /// Узнаёт среду, у которой eps своя на каждой частоте, и сводит её в одну фигуру.
 ///
@@ -2348,6 +2516,22 @@ QString commonPrefix(const QStringList &list)
     return p;
 }
 
+/// @brief Возвращает общую основу имён файлов: `slab_N1e17` и `slab_N2e17` — это `slab` с тегами `N1e17` и `N2e17`.
+/// @param[in] list  имена
+/// @return Общее начало до «_»; у имён без «_» (`horn1`, `horn2`) — просто общее начало
+QString nameStem(const QStringList &list)
+{
+    QString p = commonPrefix(list);
+    const bool whole = std::all_of(list.begin(), list.end(), [&p](const QString &s) {
+        return s.size() == p.size() || s.at(p.size()) == QLatin1Char('_');
+    });
+    if (const qsizetype cut = p.lastIndexOf(QLatin1Char('_')); !whole && cut > 0)
+        p.truncate(cut);
+    while (p.endsWith(QLatin1Char('_')))
+        p.chop(1);
+    return p;
+}
+
 } // namespace
 
 // ===========================================================================
@@ -2758,6 +2942,17 @@ ReadResult readTplText(const QString &text, const QString &baseDir, bool unitsFi
         }
     }
 
+    // --- столкновения и tg δ: в файле — равносильные им числа своей частоты ---
+    const LossMarker loss = readLossMarker(src);
+    bool lossOk = true;
+    for (StepModel &st : steps)
+        lossOk &= restoreLoss(&st, loss);
+    if (!lossOk)
+        r.warnings << tpl::tr("числа N и sigma в блоках не соответствуют записанным в шапке столкновениям или tg δ "
+                              "(блоки правили вручную) — взяты числа из блоков",
+                              "the N and sigma numbers in the blocks do not match the collisions or loss tangent in the "
+                              "header (the blocks were edited by hand) - the block numbers are used");
+
     // --- eps, своя на каждой частоте: одна фигура с таблицей, а не по варианту на шаг ---
     if (!sweepOk)
         foldFreqTables(&steps);
@@ -2770,6 +2965,7 @@ ReadResult readTplText(const QString &text, const QString &baseDir, bool unitsFi
     QSet<int> usedIds;
     QVector<QVector<int>> stepShapeIds(steps.size());
     QVector<QVector<int>> stepActiveIds(steps.size());
+    QVector<QMap<int, Signal>> stepSignals(steps.size());
 
     int freeId = 0;
     const auto reserve = [&](int id) {
@@ -2848,6 +3044,7 @@ ReadResult readTplText(const QString &text, const QString &baseDir, bool unitsFi
                 portByKey.insert(key, prj.ports.size());
                 prj.ports << copy;
             }
+            stepSignals[si].insert(prj.ports.at(portByKey.value(key)).id, p.signal);
             if (p.active)
                 stepActiveIds[si] << prj.ports.at(portByKey.value(key)).id;
         }
@@ -2969,9 +3166,7 @@ ReadResult readTplText(const QString &text, const QString &baseDir, bool unitsFi
         QStringList files;
         for (const StepModel &s : std::as_const(steps))
             files << stripSweepSuffix(stripFreqSuffix(s.out.file, s.freq));
-        QString base = commonPrefix(files);
-        while (base.endsWith(QLatin1Char('_')))
-            base.chop(1);
+        const QString base = nameStem(files);
         if (!base.isEmpty())
             baseSignal = base;
 
@@ -2986,9 +3181,7 @@ ReadResult readTplText(const QString &text, const QString &baseDir, bool unitsFi
         prj.sweep.angles = sweep.angles;
         prj.sweep.referenceStep = sweep.ref;
     } else if (shapeSets.size() > 1) {
-        QString base = commonPrefix(variantCores);
-        while (base.endsWith(QLatin1Char('_')))
-            base.chop(1);
+        QString base = nameStem(variantCores);
 
         QStringList tags;
         bool goodTags = !base.isEmpty();
@@ -3033,6 +3226,59 @@ ReadResult readTplText(const QString &text, const QString &baseDir, bool unitsFi
     const RawOutput &o0 = steps.first().out;
     prj.output.signalFile = baseSignal;
 
+    // Датчики — общие для всех шагов; разные на разных шагах модель не хранит.
+    for (const StepModel &step : steps) {
+        for (Sensor s : step.out.sensors) {
+            const auto known = std::find_if(prj.sensors.cbegin(), prj.sensors.cend(), [&s](const Sensor &q) {
+                return q.name.compare(s.name, Qt::CaseInsensitive) == 0;
+            });
+            if (known == prj.sensors.cend()) {
+                s.id = prj.nextSensorId();
+                prj.sensors << s;
+            } else if (known->kind != s.kind || known->a != s.a || known->b != s.b || known->r != s.r) {
+                r.warnings << tpl::tr("датчик «%1» на разных шагах стоит по-разному — взято первое положение",
+                                      "sensor '%1' is placed differently at different steps - the first position is used")
+                                  .arg(s.name);
+            }
+        }
+    }
+
+    // --- шаги, которые отличаются только сигналами входов, датчиками и именами файлов ---
+    if (steps.size() > 1 && !sweepOk && activeSets.size() == 1 && prj.stepCount() == 1) {
+        QStringList files;
+        for (const StepModel &step : std::as_const(steps))
+            files << step.out.file;
+        // Общая часть имени — до последнего «_»: horns_right и horns_rear отличаются на right и rear.
+        QString base = commonPrefix(files);
+        base = base.left(base.lastIndexOf(QLatin1Char('_')) + 1);
+        for (int si = 0; si < steps.size(); ++si) {
+            SignalStep one;
+            one.file = files.at(si);
+            one.name = one.file.mid(base.size());
+            if (one.name.isEmpty())
+                one.name = QString::number(si + 1);
+            one.sFile = steps.at(si).out.sFile;
+            one.patternFile = steps.at(si).out.pFile;
+            one.signalOf = stepSignals.at(si);
+            for (const Sensor &q : steps.at(si).out.sensors)
+                for (const Sensor &known : std::as_const(prj.sensors))
+                    if (known.name.compare(q.name, Qt::CaseInsensitive) == 0)
+                        one.sensors << known.id;
+            prj.signalSteps << one;
+        }
+        // Датчик, который пишут все шаги, общий.
+        for (const Sensor &q : std::as_const(prj.sensors)) {
+            bool everywhere = true;
+            for (const SignalStep &one : std::as_const(prj.signalSteps))
+                everywhere &= one.sensors.contains(q.id);
+            for (SignalStep &one : prj.signalSteps)
+                if (everywhere)
+                    one.sensors.removeAll(q.id);
+        }
+        if (base.size() > 1)
+            prj.output.signalFile = base.chopped(1);
+    }
+
     int fieldsCount = 0;
     bool anyTopology = false;
     bool anySMatrix = false;
@@ -3074,9 +3320,7 @@ ReadResult readTplText(const QString &text, const QString &baseDir, bool unitsFi
                 sCores << core;
         }
         if (sCores.size() > 1) {
-            QString base = commonPrefix(sCores);
-            while (base.endsWith(QLatin1Char('_')))
-                base.chop(1);
+            const QString base = nameStem(sCores);
             prj.output.sMatrixFile = base.isEmpty() ? sCores.first() : base;
         } else {
             prj.output.sMatrixFile = sCores.value(0);
@@ -3117,9 +3361,7 @@ ReadResult readTplText(const QString &text, const QString &baseDir, bool unitsFi
             if (!pCores.contains(c))
                 pCores << c;
         }
-        QString base = commonPrefix(pCores);
-        while (base.endsWith(QLatin1Char('_')))
-            base.chop(1);
+        const QString base = nameStem(pCores);
         prj.output.patternFile = base.isEmpty() ? pCores.value(0) : base;
         for (const StepModel &s : steps) {
             if (s.out.pattern) {

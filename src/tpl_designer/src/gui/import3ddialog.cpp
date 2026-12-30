@@ -4,6 +4,7 @@
 /// Часть модуля «Редактор заданий TPL Designer», слой интерфейса.
 /// @see https://www.tamic.ru/docs/code/tpl-designer.html#gui-mesh
 #include "import3ddialog.h"
+#include "numberinput.h"
 
 #include "emitter.h"
 #include "geometryview.h"
@@ -34,6 +35,7 @@
 #include <algorithm>
 #include <cmath>
 #include "lang.h"
+#include "skin/tmcskin.h"
 
 using namespace tpl;
 
@@ -70,7 +72,8 @@ Kind kindOf(const BodyChoice &c)
     switch (c.material) {
     case Material::Metal: return KMetal;
     case Material::Magnetic: return KMagnetic;
-    case Material::Absorber: return KAbsorber;
+    case Material::Absorber:
+    case Material::AbsorberIdeal: return KAbsorber;
     case Material::Dielectric: return KDielectric;
     }
     return KMetal;
@@ -144,11 +147,11 @@ bool decode(const QString &s, BodyChoice *c)
 QColor kindColor(Kind k)
 {
     switch (k) {
-    case KMetal: return QColor(0xc9, 0xa2, 0x7e);      // медь
-    case KMagnetic: return QColor(0xb4, 0x8c, 0xff);
-    case KAbsorber: return QColor(0x6a, 0x6f, 0x78);
-    case KDielectric: return QColor(0x7f, 0xb8, 0xff);
-    case KSkip: return QColor(0x9f, 0xb0, 0xc8, 50); // полупрозрачное: не вставляется
+    case KMetal: return tmcskin::color(0xc9a27e);      // медь
+    case KMagnetic: return tmcskin::color(0xb48cff);
+    case KAbsorber: return tmcskin::color(0x6a6f78);
+    case KDielectric: return tmcskin::color(0x7fb8ff);
+    case KSkip: return tmcskin::color(QColor(0x9f, 0xb0, 0xc8, 50)); // полупрозрачное: не вставляется
     }
     return Qt::gray;
 }
@@ -245,7 +248,7 @@ void Import3DDialog::buildUi()
     m_slider->setObjectName(QStringLiteral("sliceSlider"));
     m_slider->setRange(0, 1000);
     planeRow->addWidget(m_slider, 1);
-    m_offset = new QDoubleSpinBox;
+    m_offset = new tmcui::NumberBox;
     m_offset->setObjectName(QStringLiteral("sliceOffset"));
     m_offset->setDecimals(3);
     m_offset->setSuffix(tpl::tr(" мм", " mm"));
@@ -444,7 +447,7 @@ void Import3DDialog::fillBodies()
             kind->addItem(tpl::tr(n[0], n[1]));
         kind->setCurrentIndex(kindOf(c));
         m_bodies->setCellWidget(i, 2, kind);
-        auto *eps = new QDoubleSpinBox;
+        auto *eps = new tmcui::NumberBox;
         eps->setRange(0.001, 1e6);
         eps->setDecimals(3);
         eps->setValue(c.material == Material::Dielectric ? c.eps : 2.0);

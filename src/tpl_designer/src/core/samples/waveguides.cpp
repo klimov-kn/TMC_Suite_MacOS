@@ -121,8 +121,7 @@ QString lgText(double a, double f, double eps = 1.0)
     return lg > 0.0 ? mm(lg) : tpl::tr("ниже отсечки", "below cutoff");
 }
 
-/// Стандартная шапка описания задания (идёт в .tpl комментарием, поэтому без
-/// греческих букв и стрелок — их нет в CP1251).
+/// Стандартная шапка описания задания (идёт в .tpl комментарием).
 /// @param[in] what  что за устройство (первое предложение)
 /// @param[in] g     раскладка сцены
 /// @return Строка вида «\p what. Волновод WR-90 / R100, a = 22.86 мм, H10.».
@@ -166,11 +165,13 @@ Build buildSection(const Values &v)
     b.guideX(tpl::tr("волновод", "waveguide"), 0.0, L, g.ylo, g.yhi);
     if (eps > 1.0)
         b.dielectric(tpl::tr("заполнение", "filling"), eps, 0.0, L, g.ylo, g.yhi);
-    Port &p1 = b.port(tpl::tr("вход 1", "port 1"), PortSide::Left, g.ylo, g.yhi, true);
-    Port &p2 = b.port(tpl::tr("вход 2", "port 2"), PortSide::Right, g.ylo, g.yhi, false);
-    p1.eps = eps;
-    p2.eps = eps;
-    p1.epsAuto = p2.epsAuto = false; // заполнение задано рецептом
+    b.port(tpl::tr("вход 1", "port 1"), PortSide::Left, g.ylo, g.yhi, true);
+    b.port(tpl::tr("вход 2", "port 2"), PortSide::Right, g.ylo, g.yhi, false);
+    // Ссылку на порт хранить нельзя: следующий порт переносит массив в другую память.
+    for (Port &q : b.p.ports) {
+        q.eps = eps;
+        q.epsAuto = false; // заполнение задано рецептом
+    }
     b.freqs(lo, hi, n);
     b.outputs(true);
     b.time(settleTime(L, lo, fcEff));
@@ -781,13 +782,13 @@ void addWaveguides(QVector<Sample> *out)
         s.standard = stdRef;
         s.help = tpl::tr(
                      "Отрезок регулярного волновода с волной H10 на входе и выходе. Это «нулевой» "
-                     "образец: на нём проверяют постановку — |S11| должен быть около нуля, а |S21| "
+                     "шаблон: на нём проверяют постановку — |S11| должен быть около нуля, а |S21| "
                      "— единица во всей полосе. Фаза S21 показывает длину волны в волноводе: чем "
                      "ближе к отсечке, тем длиннее λв.\n\nЗаполнение диэлектриком опускает отсечку "
                      "в sqrt(eps) раз, и программа сама сдвигает полосу свипа. Проницаемость "
                      "в сечении входа ставится той же — иначе вход окажется рассогласован.",
                      "A section of a regular waveguide with the H10 wave at the input and output. "
-                     "This is the \"zero\" sample used to check the setup: |S11| must be close to "
+                     "This is the \"zero\" template used to check the setup: |S11| must be close to "
                      "zero and |S21| close to one over the whole band. The phase of S21 shows the "
                      "guide wavelength: the closer to cutoff, the longer lambda_g.\n\nA dielectric "
                      "filling lowers the cutoff by a factor of sqrt(eps), and the program shifts "

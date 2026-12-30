@@ -4,6 +4,7 @@
 /// Часть модуля «Редактор заданий TPL Designer», слой интерфейса.
 /// @see https://www.tamic.ru/docs/code/tpl-designer.html#gui-files
 #include "filemaker.h"
+#include "numberinput.h"
 
 #include "cp1251.h"
 #include "epsfile.h"
@@ -11,6 +12,7 @@
 #include "sigfile.h"
 #include "signalgallery.h"
 #include "signalpreview.h"
+#include "spinkeep.h"
 #include "dtheme.h"
 
 #include <QCheckBox>
@@ -38,6 +40,7 @@
 #include <algorithm>
 #include <cmath>
 #include "lang.h"
+#include "skin/tmcskin.h"
 
 using namespace tpl;
 
@@ -54,7 +57,7 @@ namespace {
 QDoubleSpinBox *spin(double value, double lo, double hi, const QString &suffix, int decimals = 3,
                      double step = 0.1)
 {
-    auto *s = new QDoubleSpinBox;
+    auto *s = new tmcui::NumberBox;
     s->setRange(lo, hi);
     s->setDecimals(decimals);
     s->setSingleStep(step);
@@ -121,7 +124,7 @@ void EpsMapView::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, false);
-    p.fillRect(rect(), QColor(0x0d, 0x11, 0x1a));
+    p.fillRect(rect(), tmcskin::color(0x0d111a));
 
     if (m_values.isEmpty() || !m_grid.valid()) {
         p.setPen(dtheme::textMute());
@@ -148,7 +151,7 @@ void EpsMapView::paintEvent(QPaintEvent *)
     const QSize sz(std::max(1, int(m_grid.nX * k)), std::max(1, int(m_grid.nY * k)));
     const QPoint at((width() - sz.width()) / 2, (height() - sz.height()) / 2);
     p.drawImage(QRect(at, sz), img);
-    p.setPen(QColor(0x28, 0x34, 0x48));
+    p.setPen(tmcskin::color(0x283448));
     p.drawRect(QRect(at, sz));
 }
 
@@ -228,7 +231,7 @@ QWidget *FileMakerDialog::buildSignalTab()
     m_amp = spin(1.0, -1e6, 1e6, QString(), 4);
     form->addRow(tpl::tr("Амплитуда (отн. ед.):", "Amplitude (rel. units):"), m_amp);
     m_start = spin(0.0, 0, 1e6, tpl::tr(" нс", " ns"));
-    form->addRow(tpl::tr("Начало сигнала:", "Signal start:"), m_start);
+    row(startLabel(Waveform::MultiTone), m_start);
     m_duration = spin(40.0, 0.0001, 1e6, tpl::tr(" нс", " ns"));
     m_duration->setObjectName(QStringLiteral("waveDuration"));
     row(tpl::tr("Длительность посылки:", "Burst duration:"), m_duration);
@@ -238,17 +241,17 @@ QWidget *FileMakerDialog::buildSignalTab()
     m_f2 = spin(4.8, 0.0001, 100000, tpl::tr(" ГГц", " GHz"), 4);
     m_f2->setObjectName(QStringLiteral("waveF2"));
     row(tpl::tr("Верхняя частота:", "Upper frequency:"), m_f2);
-    m_tones = new QSpinBox;
+    m_tones = new tmcui::CountBox;
     m_tones->setObjectName(QStringLiteral("waveTones"));
-    m_tones->setRange(2, kMaxFreqs); // больше 99 тонов пакет не обработает
+    m_tones->setRange(2, kMaxTones);
     m_tones->setValue(10);
     row(tpl::tr("Тонов в гребёнке:", "Tones in the comb:"), m_tones);
-    m_periods = new QSpinBox;
+    m_periods = new tmcui::CountBox;
     m_periods->setRange(1, 100000);
     m_periods->setValue(1);
     row(tpl::tr("Периодов в посылке:", "Periods in the burst:"), m_periods);
     m_width = spin(0.2, 0.0001, 1e6, tpl::tr(" нс", " ns"), 4, 0.05);
-    row(tpl::tr("Длительность tau:", "Duration tau:"), m_width);
+    row(widthLabel(Waveform::GaussVideo), m_width);
     m_rise = spin(0.05, 0.0, 1e6, tpl::tr(" нс", " ns"), 4, 0.01);
     row(tpl::tr("Фронт:", "Rise:"), m_rise);
     m_fall = spin(0.05, 0.0, 1e6, tpl::tr(" нс", " ns"), 4, 0.01);
@@ -273,6 +276,7 @@ QWidget *FileMakerDialog::buildSignalTab()
     m_tableBox = new QGroupBox(tpl::tr("Точки сигнала: время (нс) и значение a", "Signal points: time (ns) and value a"));
     auto *tv = new QVBoxLayout(m_tableBox);
     m_table = new QTableWidget(0, 2);
+    m_table->setItemDelegate(new tmcui::NumberDelegate(m_table));
     m_table->setHorizontalHeaderLabels({tpl::tr("t, нс", "t, ns"), QStringLiteral("a")});
     m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     m_table->verticalHeader()->setDefaultSectionSize(22);
@@ -418,7 +422,7 @@ Waveshape FileMakerDialog::waveshape() const
     w.f2 = m_f2->value();
     w.tones = m_tones->value();
     w.periods = m_periods->value();
-    w.width = m_width->value();
+    w.width = widthFromField(m_width, w.kind, m_openedWidth);
     w.rise = m_rise->value();
     w.fall = m_fall->value();
     w.expression = m_expr->text();
@@ -474,6 +478,12 @@ void FileMakerDialog::refreshSignal()
     setRow(m_fall, f.edges);
     setRow(m_expr, f.expression);
     m_tableBox->setVisible(f.table);
+    if (auto *lab = qobject_cast<QLabel *>(m_rowLabel.value(m_start)))
+        lab->setText(startLabel(w.kind));
+    if (auto *lab = qobject_cast<QLabel *>(m_rowLabel.value(m_duration)))
+        lab->setText(durationLabel(w.kind));
+    if (auto *lab = qobject_cast<QLabel *>(m_rowLabel.value(m_width)))
+        lab->setText(widthLabel(w.kind));
     if (QWidget *lab = m_rowLabel.value(m_f1))
         if (auto *l = qobject_cast<QLabel *>(lab))
             l->setText(f.band      ? tpl::tr("Нижняя частота:", "Lower frequency:")
@@ -489,12 +499,7 @@ void FileMakerDialog::refreshSignal()
                   .arg(m_points.first().x(), 0, 'g', 6).arg(m_points.last().x(), 0, 'g', 6)
                   .arg(m_tableTones.isEmpty()
                            ? QString()
-                           : m_tableTones.size() > kMaxFreqs
-                                 ? tpl::tr(" Тонов в строке #FREQ %1 — в файл пойдут "
-                                           "первые %2.",
-                                           " Tones in the #FREQ line: %1 — the first %2 go into the file.")
-                                       .arg(m_tableTones.size()).arg(kMaxFreqs)
-                                 : tpl::tr(" Тонов в строке #FREQ: %1.", " Tones in the #FREQ line: %1.")
+                           : tpl::tr(" Тонов в строке #FREQ: %1.", " Tones in the #FREQ line: %1.")
                                        .arg(m_tableTones.size()))
             : tpl::tr("Точек нет. Наберите их кнопкой «Добавить строку», возьмите "
                       "готовую форму кнопкой «Взять из формы» или загрузите два "
@@ -546,7 +551,7 @@ void FileMakerDialog::loadTable()
         QMessageBox::warning(this, tpl::tr("Не читается", "Cannot read"), f.errorString());
         return;
     }
-    const QString text = fromCp1251(f.readAll());
+    const QString text = decodeTplBytes(f.readAll());
     const QVector<QPointF> pts = parseSigPoints(text);
     if (pts.size() < 2) {
         QMessageBox::warning(this, tpl::tr("Пусто", "Empty"),
@@ -563,14 +568,14 @@ void FileMakerDialog::loadTable()
     warnToneCut();
 }
 
-/// Принесённый файл назвал тонов больше, чем берёт пакет, — сказать об этом сразу,
+/// В принесённом файле тонов больше 99 — S-матрица разойдётся по файлам; сказать об этом сразу,
 /// в момент загрузки. true — окно показано.
 bool FileMakerDialog::warnToneCut()
 {
     const QString cut = toneCutNotice(m_tableTones);
     if (cut.isEmpty())
         return false;
-    QMessageBox::warning(this, tpl::tr("Тонов больше %1", "More than %1 tones").arg(kMaxFreqs), cut);
+    QMessageBox::information(this, tpl::tr("Тонов больше %1", "More than %1 tones").arg(kMaxFreqs), cut);
     return true;
 }
 
@@ -594,7 +599,7 @@ void FileMakerDialog::openSignalFile(const QString &given)
         QMessageBox::warning(this, tpl::tr("Не читается", "Cannot read"), f.errorString());
         return;
     }
-    const QString text = fromCp1251(f.readAll());
+    const QString text = decodeTplBytes(f.readAll());
 
     Waveshape w;
     bool gotShape = false;
@@ -620,7 +625,8 @@ void FileMakerDialog::openSignalFile(const QString &given)
         m_f2->setValue(w.f2);
         m_tones->setValue(std::max(2, w.tones));
         m_periods->setValue(std::max(1, w.periods));
-        m_width->setValue(w.width);
+        m_openedWidth = w.width;
+        m_width->setValue(shownWidth(w));
         m_rise->setValue(w.rise);
         m_fall->setValue(w.fall);
         m_expr->setText(w.expression);
@@ -671,12 +677,8 @@ void FileMakerDialog::pullTable()
         QTableWidgetItem *b = m_table->item(r, 1);
         if (!a || !b)
             continue;
-        bool okT = false, okV = false;
-        const double t = a->text().trimmed().replace(QLatin1Char(','), QLatin1Char('.'))
-                             .toDouble(&okT);
-        const double v = b->text().trimmed().replace(QLatin1Char(','), QLatin1Char('.'))
-                             .toDouble(&okV);
-        if (okT && okV)
+        double t = 0, v = 0;
+        if (tmcui::readNumber(a->text(), &t) && tmcui::readNumber(b->text(), &v))
             pts << QPointF(t, v);
     }
     // Ядро читает точки подряд и интерполирует между соседними: неупорядоченное
@@ -767,16 +769,7 @@ void FileMakerDialog::saveSignal()
 {
     const Project p = signalProject();
     const QString text = sigFileText(p, p.ports.first());
-    bool lossy = false;
-    const QByteArray bytes = toCp1251(text, &lossy);
-    if (lossy) {
-        QMessageBox::warning(this, tpl::tr("Не та кодировка", "Wrong encoding"),
-                             tpl::tr("В тексте файла есть символы, которых нет в CP1251. "
-                                     "Это дефект программы — сообщите о нём.",
-                                     "The file text contains characters that are not in CP1251. This is a program "
-                                     "defect — please report it."));
-        return;
-    }
+    const QByteArray bytes = taskBytes(text);
     const QString path = QFileDialog::getSaveFileName(
         this, tpl::tr("Сохранить файл сигнала", "Save signal file"), p.name + QStringLiteral(".sig"),
         tpl::tr("Файл сигнала (*.sig)", "Signal file (*.sig)"));

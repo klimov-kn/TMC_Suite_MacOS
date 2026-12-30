@@ -57,8 +57,6 @@ Build buildLine(const Values &v)
     fill(b, tpl::tr("линия", "line"), l, 0.0, L, ylo, yhi);
     msPort(b, tpl::tr("вход 1", "port 1"), PortSide::Left, ylo, yhi, true, l);
     msPort(b, tpl::tr("вход 2", "port 2"), PortSide::Right, ylo, yhi, false, l);
-    // Вход плоской волны тем точнее, чем шире полоска относительно волны, поэтому свип
-    // не опускается ниже 0.6 f0 (проверено прогоном: на 0.33 f0 остаток входа -10 дБ).
     b.freqs(std::round(f0 * 0.6 * 100) / 100, std::round(f0 * 1.6 * 100) / 100, 21);
     b.outputs(true);
     b.time(settleTime(L * std::sqrt(l.epsEff), f0, 0.0));
@@ -70,8 +68,8 @@ Build buildLine(const Values &v)
     rows << Row{tpl::tr("Длина", "Length"), tpl::tr("%1 (%2 λв)",
                                                  "%1 (%2 lambda_g)").arg(mm(L), num(L / l.lambdaG(f0)))};
     rows << Row{tpl::tr("Ожидаемо", "Expected"),
-                tpl::tr("|S21| около 0 дБ, |S11| на уровне остатка входа (около -25 дБ)",
-                        "|S21| about 0 dB, |S11| at the level of the port residual (about -25 dB)")};
+                tpl::tr("|S21| около 0 дБ, |S11| ниже -60 дБ: линия согласована",
+                        "|S21| about 0 dB, |S11| below -60 dB: the line is matched")};
     return b.done(rows);
 }
 
@@ -242,11 +240,11 @@ Build buildLpf(const Values &v)
                                  "High-impedance segments act as inductances, low-impedance ones as "
                                  "capacitances (short-segment approximation, Pozar)."),
                          tpl::tr("Ступеньки ширины добавляют ёмкость, а широкие отрезки не "
-                                 "«короткие»: без поправки (0 %) срез ядра примерно на 22 % "
-                                 "ниже расчётного. Поправка -22 % подобрана прогоном ядра.",
+                                 "«короткие»: без поправки (0 %) срез ядра примерно на 12 % "
+                                 "ниже расчётного. Поправка -12 % подобрана прогоном ядра.",
                                  "Width steps add capacitance, and the wide segments are not "
                                  "\"short\": without correction (0 %) the kernel's cutoff is about "
-                                 "22 % below the design. The -22 % correction was tuned by a kernel "
+                                 "12 % below the design. The -12 % correction was tuned by a kernel "
                                  "run.")});
 }
 
@@ -371,14 +369,7 @@ Build buildQwt(const Values &v)
     const double yc = snap(3 * d + wMax / 2.0, d);
     const double feed1 = snap(l1.lambdaG(f0), d), feed2 = snap(l2.lambdaG(f0), d);
     // Поправка длины — для подстройки, а не для лечения ошибки: при 0 расчёт идёт по
-    // осям, как в учебнике, и это ПРАВИЛЬНО. Прогон при умолчаниях даёт на f0
-    // |S11| = -22.7 дБ, то есть ровно уровень остаточного отражения входа плоской
-    // волны (-25 дБ) — глубже планарная модель не покажет при любом измельчении сетки.
-    //
-    // ⚠️ Глобальный минимум |S11| при этом приходится не на f0, а на соседнюю точку
-    // свипа: кривая изрезана рябью от переотражений между ступеньками и подводящими
-    // линиями длиной λв. Судить о настройке по положению глобального минимума здесь
-    // нельзя — смотреть надо уровень НА f0.
+    // осям, как в учебнике, и это правильно: минимум |S11| стоит на f0 (около -36 дБ).
     const double corr = v.value(QStringLiteral("corr")) / 100.0;
     const double qt = snap(lt.lambdaG(f0) / 4.0 * (1.0 + corr), d);
     const double x1 = feed1, x2 = feed1 + qt, L = x2 + feed2;
@@ -450,11 +441,11 @@ void addMicrostrip(QVector<Sample> *out)
         s.help = tpl::tr(
                      "Отрезок микрополосковой линии заданного сопротивления. Ширина полоски "
                      "считается по формулам Хаммерстада, затем полоска заменяется планарной "
-                     "моделью. Образец показывает и саму модель, и то, с какой точностью "
+                     "моделью. Шаблон показывает и саму модель, и то, с какой точностью "
                      "ядро считает вход плоской волны.",
                      "A section of microstrip line with a given impedance. The strip width is "
                      "computed by the Hammerstad formulas, then the strip is replaced by the planar "
-                     "model. The sample shows both the model itself and how accurately the kernel "
+                     "model. The template shows both the model itself and how accurately the kernel "
                      "computes the plane-wave port.")
                  + helpPlanar();
         s.params = boardParams();
@@ -521,7 +512,7 @@ void addMicrostrip(QVector<Sample> *out)
                  << Param::number(QStringLiteral("zl"), tpl::tr("Низкоомный отрезок",
                                                                 "Low-impedance segment"),
                                   tpl::tr("Ом", "Ohm"), 20.0, 10.0, 35.0, 1.0, 1)
-                 << corrParam(-22.0);
+                 << corrParam(-12.0);
         s.build = buildLpf;
         *out << s;
     }

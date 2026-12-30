@@ -105,7 +105,7 @@ public:
     tpl::Waveshape waveshape() const;
 
     /// Открыть готовый `.sig`. Путь пуст — спросить файл.
-    /// @brief Читает `.sig` (CP1251): по служебной строке `@TPLD-SIG` возвращает саму форму,
+    /// @brief Читает `.sig`: по служебной строке `@TPLD-SIG` возвращает саму форму,
     ///        иначе кладёт точки в таблицу формы «Своя таблица».
     /// @param[in] given  путь к файлу; пустая строка — спросить файл окном выбора.
     void openSignalFile(const QString &given = QString());
@@ -125,7 +125,7 @@ private:
     /// @brief Пересчитывает карту и сводку распределения: из прочитанного файла или по формуле
     ///        (`tpl::epsValues` от выражения `(формула)-1`), с предупреждением о eps <= 0.
     void refreshEps();
-    /// @brief Записывает `.sig`: текст `tpl::sigFileText` в CP1251; при потере символов не пишет.
+    /// @brief Записывает `.sig`: текст `tpl::sigFileText` в UTF-8; при ошибке не пишет.
     void saveSignal();
     /// @brief Записывает `.eps` функцией `tpl::epsFileBytes` — из прочитанных чисел (с обратным
     ///        учётом весов узлов) или по формуле.
@@ -180,12 +180,14 @@ private:
     QDoubleSpinBox *m_f1 = nullptr;
     /// Верхняя частота полосы, ГГц.
     QDoubleSpinBox *m_f2 = nullptr;
-    /// Число тонов гребёнки, 2...`tpl::kMaxFreqs`.
+    /// Число тонов гребёнки, 2...`tpl::kMaxTones`.
     QSpinBox *m_tones = nullptr;
     /// Число периодов в посылке.
     QSpinBox *m_periods = nullptr;
     /// Ширина импульса, нс.
     QDoubleSpinBox *m_width = nullptr;
+    /// Ширина (tau) из открытого файла, нс: непоправленное поле возвращает её без округления.
+    double m_openedWidth = 0.2;
     /// Длительность переднего фронта, нс.
     QDoubleSpinBox *m_rise = nullptr;
     /// Длительность заднего фронта, нс.

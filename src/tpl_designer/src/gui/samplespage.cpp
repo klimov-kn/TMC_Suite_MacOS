@@ -4,12 +4,14 @@
 /// Часть модуля «Редактор заданий TPL Designer», слой интерфейса.
 /// @see https://www.tamic.ru/docs/code/tpl-designer.html#gui-samples
 #include "samplespage.h"
+#include "numberinput.h"
 
 #include "emitter.h"
 #include "geometryview.h"
 #include "issuedialog.h"
 #include "kernelnames.h"
 #include "kitcard.h"
+#include "recenttasks.h"
 #include "taskfiles.h"
 #include "dtheme.h"
 
@@ -30,6 +32,8 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSettings>
+#include <QShortcut>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -40,6 +44,7 @@
 #include <algorithm>
 #include <cmath>
 #include "lang.h"
+#include "skin/tmcskin.h"
 
 using namespace tpl;
 using namespace tpl::samples;
@@ -70,7 +75,7 @@ QString rowsHtml(const QVector<Row> &rows)
                  .arg(esc(r.label), esc(r.value));
     }
     h += QStringLiteral("</table>");
-    return h;
+    return tmcskin::css(h);
 }
 
 /// @brief Возвращает подпись ядра для строки сведений карточки.
@@ -139,7 +144,7 @@ public:
         const bool hover = opt.state & QStyle::State_MouseOver;
         if (sel || hover) {
             p->setPen(Qt::NoPen);
-            p->setBrush(sel ? dtheme::line() : QColor(0x1a, 0x22, 0x33));
+            p->setBrush(sel ? tmcskin::light() ? tmcskin::color(0x173a37) : dtheme::line() : tmcskin::color(0x1a2233));
             p->drawRoundedRect(r, 10, 10);
         }
         const QIcon icon = index.data(Qt::DecorationRole).value<QIcon>();
@@ -183,7 +188,7 @@ SamplesPage::SamplesPage(QWidget *parent)
     connect(back, &QPushButton::clicked, this, &SamplesPage::backRequested);
     top->addWidget(back);
     top->addSpacing(12);
-    auto *title = new QLabel(tpl::tr("Библиотека образцов", "Sample library"));
+    auto *title = new QLabel(tpl::tr("Библиотека шаблонов", "Template library"));
     title->setProperty("h2", true);
     top->addWidget(title);
     top->addStretch();
@@ -191,7 +196,16 @@ SamplesPage::SamplesPage(QWidget *parent)
     m_search->setObjectName(QStringLiteral("samplesSearch"));
     m_search->setPlaceholderText(tpl::tr("Поиск: волновод, рупор, плазма, WR-90…", "Search: waveguide, horn, plasma, WR-90…"));
     m_search->setClearButtonEnabled(true);
-    m_search->setMinimumWidth(280);
+    m_search->setMinimumWidth(340);
+    m_search->setToolTip(tpl::tr("Ищет по названию, описанию, параметрам и справке всех шаблонов. Ctrl+F",
+                                 "Searches the title, description, parameters and notes of all templates. Ctrl+F"));
+    auto *find = new QShortcut(QKeySequence::Find, this);
+    connect(find, &QShortcut::activated, m_search, [this] { m_search->setFocus(); m_search->selectAll(); });
+    m_found = new QLabel;
+    m_found->setObjectName(QStringLiteral("samplesFound"));
+    m_found->setProperty("dim", true);
+    m_found->hide();
+    top->addWidget(m_found);
     top->addWidget(m_search);
     root->addLayout(top);
 
@@ -232,9 +246,9 @@ SamplesPage::SamplesPage(QWidget *parent)
 
     // --- карточка ---
     m_cardStack = new QStackedWidget;
-    auto *hintCard = new QLabel(tpl::tr("Выберите образец слева — здесь появятся его "
+    auto *hintCard = new QLabel(tpl::tr("Выберите шаблон слева — здесь появятся его "
                                         "картинка, параметры и паспорт.",
-                                        "Select a sample on the left — its picture, parameters and datasheet will "
+                                        "Select a template on the left — its picture, parameters and datasheet will "
                                         "appear here."));
     hintCard->setWordWrap(true);
     hintCard->setAlignment(Qt::AlignCenter);
@@ -294,7 +308,7 @@ SamplesPage::SamplesPage(QWidget *parent)
 
     auto *actions = new QHBoxLayout;
     m_delete = new QPushButton(tpl::tr("Удалить", "Delete"));
-    m_delete->setToolTip(tpl::tr("Убрать образец из «Моих образцов» вместе с его папкой", "Remove the sample from “My samples” together with its folder"));
+    m_delete->setToolTip(tpl::tr("Убрать шаблон из «Моих шаблонов» вместе с его папкой", "Remove the template from “My templates” together with its folder"));
     connect(m_delete, &QPushButton::clicked, this, &SamplesPage::onDeleteUser);
     actions->addWidget(m_delete);
     m_save = new QPushButton(tpl::tr("Сохранить .tpl…", "Save .tpl…"));
@@ -363,8 +377,15 @@ SamplesPage::SamplesPage(QWidget *parent)
         if (m_loading || row < 0)
             return;
         m_section = m_sections->item(row)->data(Qt::UserRole).toString();
+        // Поиск идёт по всей библиотеке: с оставшимся в нём словом выбор раздела ничего бы не менял.
+        {
+            const QSignalBlocker quiet(m_search);
+            m_search->clear();
+        }
         rebuildGallery();
     });
+    // Щелчок по уже выбранному разделу номер строки не меняет, а вернуться из поиска к разделу должен.
+    connect(m_sections, &QListWidget::itemClicked, m_search, &QLineEdit::clear);
     connect(m_search, &QLineEdit::textChanged, this, [this] { rebuildGallery(); });
     connect(m_gallery, &QListWidget::currentRowChanged, this, [this](int row) {
         if (m_loading || row < 0)
@@ -375,6 +396,29 @@ SamplesPage::SamplesPage(QWidget *parent)
 
     m_kits = loadKits();
     reloadUserSamples();
+}
+
+void SamplesPage::search(const QString &text)
+{
+    m_search->setText(text);
+    m_search->setFocus();
+}
+
+tpl::samples::SearchText SamplesPage::searchText(const Entry &e) const
+{
+    SearchText t{e.title, e.standard + QLatin1Char(' ') + e.id, {}, e.summary, {}};
+    for (const Section &s : sections())
+        if (s.id == e.section)
+            t.keys += QLatin1Char(' ') + s.title;
+    if (e.kitIndex >= 0) {
+        for (const KitGroup &g : m_kits.at(e.kitIndex).groups)
+            t.params += QLatin1Char(' ') + g.text;
+    } else if (const Sample *s = e.user ? nullptr : tpl::samples::find(e.id)) {
+        t.help = s->help;
+        for (const Param &p : s->params)
+            t.params += QLatin1Char(' ') + p.label + QLatin1Char(' ') + p.choices.join(QLatin1Char(' '));
+    }
+    return t;
 }
 
 void SamplesPage::showEvent(QShowEvent *e)
@@ -438,7 +482,7 @@ void SamplesPage::rebuildEntries()
         e.section = QStringLiteral("user");
         e.title = u.title;
         e.summary = u.summary;
-        e.standard = tpl::tr("Мои образцы", "My samples");
+        e.standard = tpl::tr("Мои шаблоны", "My templates");
         e.kernel = u.kernel;
         m_entries << e;
     }
@@ -467,8 +511,8 @@ void SamplesPage::rebuildSections()
     int builtin = 0;
     for (const Entry &e : std::as_const(m_entries))
         builtin += e.user ? 0 : 1;
-    add(QStringLiteral("all"), tpl::tr("Все образцы", "All samples"), builtin,
-        tpl::tr("Все встроенные образцы", "All built-in samples"));
+    add(QStringLiteral("all"), tpl::tr("Все шаблоны", "All templates"), builtin,
+        tpl::tr("Все встроенные шаблоны", "All built-in templates"));
     for (const Section &s : sections())
         add(s.id, s.title, inSection(s.id).size(), s.summary);
     if (!m_kits.isEmpty()) {
@@ -476,8 +520,8 @@ void SamplesPage::rebuildSections()
             tpl::tr("Наборы заданий, которые считают целиком: волноводные узлы, антенны, ЭПР, георадар, плазма",
                     "Sets of tasks computed as a whole: waveguide components, antennas, RCS, ground radar, plasma"));
     }
-    add(QStringLiteral("user"), tpl::tr("Мои образцы", "My samples"), m_user.size(),
-        tpl::tr("Свои задания, сохранённые из мастера кнопкой «Сохранить как образец»", "Your own tasks, saved from the wizard with the “Save as sample” button"));
+    add(QStringLiteral("user"), tpl::tr("Мои шаблоны", "My templates"), m_user.size(),
+        tpl::tr("Свои задания, сохранённые из мастера кнопкой «Сохранить как шаблон»", "Your own tasks, saved from the wizard with the “Save as template” button"));
     if (!m_sections->currentItem())
         m_sections->setCurrentRow(0);
     // Ширина — по самому длинному названию: на английском они длиннее.
@@ -492,21 +536,22 @@ void SamplesPage::rebuildGallery()
     m_loading = true;
     m_gallery->clear();
     const QString q = m_search->text().trimmed();
+    QVector<int> found;
+    QVector<int> score(m_entries.size(), 0);
     for (int i = 0; i < m_entries.size(); ++i) {
         const Entry &e = m_entries.at(i);
-        if (q.isEmpty()) {
-            if (m_section == QLatin1String("all") ? e.user : e.section != m_section)
-                continue;
-        } else {
-            // Поиск идёт по всей библиотеке, включая свои образцы.
-            const QString hay = e.title + QLatin1Char(' ') + e.summary + QLatin1Char(' ')
-                                + e.standard + QLatin1Char(' ') + e.id;
-            bool hit = true;
-            for (const QString &w : q.split(QLatin1Char(' '), Qt::SkipEmptyParts))
-                hit &= hay.contains(w, Qt::CaseInsensitive);
-            if (!hit)
-                continue;
-        }
+        // Поиск идёт по всей библиотеке, включая свои образцы; лучшие совпадения — первыми.
+        if (q.isEmpty() ? (m_section == QLatin1String("all") ? !e.user : e.section == m_section)
+                        : (score[i] = searchScore(q, searchText(e))) > 0)
+            found << i;
+    }
+    std::stable_sort(found.begin(), found.end(), [&score](int a, int b) { return score[a] > score[b]; });
+    m_found->setVisible(!q.isEmpty());
+    m_found->setText(tpl::tr("Найдено: %1", "Found: %1").arg(found.size()));
+    for (int i : std::as_const(found)) {
+        const Entry &e = m_entries.at(i);
+        if (!found.contains(i))
+            continue;
         auto *it = new QListWidgetItem(e.title);
         it->setData(Qt::UserRole, i);
         it->setToolTip(QStringLiteral("%1\n%2").arg(e.summary, e.standard));
@@ -521,9 +566,9 @@ void SamplesPage::rebuildGallery()
             m_empty->setText(tpl::tr("По запросу «%1» ничего не нашлось.", "Nothing found for “%1”.").arg(q));
         } else if (m_section == QLatin1String("user")) {
             m_empty->setText(tpl::tr("Здесь появятся ваши задания.\n\nОткройте или нарисуйте задание в мастере и на "
-                "странице «Проверка» нажмите «Сохранить как образец…».\n\nОбразцы лежат в папке\n%1",
+                "странице «Проверка» нажмите «Сохранить как шаблон…».\n\nШаблоны лежат в папке\n%1",
                 "Your tasks will appear here.\n\nOpen or draw a task in the wizard and on the "
-                "“Check” page press “Save as sample…”.\n\nSamples are stored in the folder\n%1")
+                "“Check” page press “Save as template…”.\n\nTemplates are stored in the folder\n%1")
                                  .arg(QDir::toNativeSeparators(userSamplesRoot())));
         } else {
             m_empty->setText(tpl::tr("В этом разделе пока пусто.", "This section is empty for now."));
@@ -603,7 +648,7 @@ void SamplesPage::showEntry(int entryIndex)
     m_values = s ? defaults(*s) : Values{};
 
     m_title->setText(e.title);
-    QString sectionTitle = tpl::tr("Мои образцы", "My samples");
+    QString sectionTitle = tpl::tr("Мои шаблоны", "My templates");
     for (const Section &sec : sections()) {
         if (sec.id == e.section)
             sectionTitle = sec.title;
@@ -635,7 +680,7 @@ void SamplesPage::rebuildParams()
         const QString key = p.key;
         switch (p.kind) {
         case Param::Number: {
-            auto *sb = new QDoubleSpinBox;
+            auto *sb = new tmcui::NumberBox;
             sb->setDecimals(p.decimals);
             sb->setRange(p.min, p.max);
             sb->setSingleStep(p.step);
@@ -651,7 +696,7 @@ void SamplesPage::rebuildParams()
             break;
         }
         case Param::Integer: {
-            auto *sb = new QSpinBox;
+            auto *sb = new tmcui::CountBox;
             sb->setRange(int(p.min), int(p.max));
             sb->setValue(int(m_values.value(key)));
             sb->setKeyboardTracking(false);
@@ -742,31 +787,31 @@ void SamplesPage::updateCard()
         for (const QString &x : d.warnings)
             check += QStringLiteral("• %1<br>").arg(esc(x));
     }
-    m_check->setText(check);
+    m_check->setText(tmcskin::css(check));
     m_open->setEnabled(!p.shapes.isEmpty() || !p.ports.isEmpty());
     m_save->setEnabled(d.ok());
 
     // --- паспорт ---
-    m_theory->setText(m_build.theory.isEmpty()
-                          ? tpl::tr("<span style='color:#6c7d97;'>Формул для этого образца "
+    m_theory->setText(tmcskin::css(m_build.theory.isEmpty()
+                          ? tpl::tr("<span style='color:#6c7d97;'>Формул для этого шаблона "
                                     "нет — результат даёт ядро.</span>",
-                                    "<span style='color:#6c7d97;'>There are no formulas for this sample — the "
+                                    "<span style='color:#6c7d97;'>There are no formulas for this template — the "
                                     "result comes from the kernel.</span>")
-                          : rowsHtml(m_build.theory));
+                          : rowsHtml(m_build.theory)));
 
     // --- числа ядра ---
     const Sample *s = currentSample();
     const Baked *bk = s ? baked(s->id) : nullptr;
     QString kern;
     if (e.user) {
-        kern = tpl::tr("<span style='color:#6c7d97;'>Свои образцы программа ядром не "
+        kern = tpl::tr("<span style='color:#6c7d97;'>Свои шаблоны программа ядром не "
                        "считает — посчитайте сохранённое задание сами.</span>",
-                       "<span style='color:#6c7d97;'>The program does not compute your own samples "
+                       "<span style='color:#6c7d97;'>The program does not compute your own templates "
                        "with the kernel — compute the saved task yourself.</span>");
     } else if (!bk) {
-        kern = tpl::tr("<span style='color:#6c7d97;'>Этот образец ядром ещё не "
+        kern = tpl::tr("<span style='color:#6c7d97;'>Этот шаблон ядром ещё не "
                        "считали%1.</span>",
-                       "<span style='color:#6c7d97;'>This sample has not been computed by the kernel "
+                       "<span style='color:#6c7d97;'>This template has not been computed by the kernel "
                        "yet%1.</span>")
                    .arg(p.output.sMatrix ? QString()
                                          : tpl::tr(": результат — диаграмма направленности "
@@ -788,7 +833,7 @@ void SamplesPage::updateCard()
                          "magnitude of the S-matrix elements from .s.</div>")
                      .arg(esc(bk->when), esc(bk->setup));
     }
-    m_kernel->setText(kern);
+    m_kernel->setText(tmcskin::css(kern));
 
     // --- постановка и справка ---
     QString notes;
@@ -800,7 +845,7 @@ void SamplesPage::updateCard()
     }
     if (!p.description.isEmpty() && e.user)
         notes += QStringLiteral("<p style='margin:0;'>%1</p>").arg(esc(p.description).replace(QLatin1Char('\n'), QStringLiteral("<br>")));
-    m_notes->setText(notes.isEmpty() ? QStringLiteral("<span style='color:#6c7d97;'>—</span>") : notes);
+    m_notes->setText(notes.isEmpty() ? tmcskin::css(QStringLiteral("<span style='color:#6c7d97;'>—</span>")) : notes);
     m_notes->parentWidget()->setVisible(!notes.isEmpty());
 
     const QString help = s ? s->help : e.summary;
@@ -881,6 +926,7 @@ void SamplesPage::onSave()
     if (r.written.size() > 1)
         msg += tpl::tr("\nФайлы должны лежать рядом: ядро ищет их только в папке задания.\n", "\nThe files must lie together: the kernel looks for them only in the task folder.\n");
     msg += tpl::tr("\nЗапуск: %1", "\nRun: %1").arg(kernelRunLine(p.kernel, p.name));
+    recenttasks::add(QDir(dir).filePath(r.written.value(0)));
     QMessageBox::information(this, tpl::tr("Задание создано", "Task created"), msg);
 }
 
@@ -889,8 +935,8 @@ void SamplesPage::onDeleteUser()
     if (m_current < 0 || !m_entries.at(m_current).user)
         return;
     const UserSample u = m_user.value(m_entries.at(m_current).userIndex);
-    if (QMessageBox::question(this, tpl::tr("Удалить образец?", "Delete sample?"),
-                              tpl::tr("Образец «%1» будет удалён вместе с папкой:\n\n%2", "Sample “%1” will be deleted together with its folder:\n\n%2")
+    if (QMessageBox::question(this, tpl::tr("Удалить шаблон?", "Delete template?"),
+                              tpl::tr("Шаблон «%1» будет удалён вместе с папкой:\n\n%2", "Template “%1” will be deleted together with its folder:\n\n%2")
                                   .arg(u.title, QDir::toNativeSeparators(u.dir)),
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
         != QMessageBox::Yes)

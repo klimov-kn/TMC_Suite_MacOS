@@ -15,6 +15,7 @@
 #include <QHash>
 #include <QImage>
 #include <QPixmap>
+#include <QSet>
 #include <QVector>
 
 #include <optional>
@@ -32,7 +33,10 @@ enum class Tool {
     Circle,   ///< круг из центра
     Arc,      ///< сектор: центр -> радиус -> раскрыв
     ArcLine,  ///< ДУГА как линия: начало -> конец -> выгиб. Не заливка, а кривая стенка
-    Port      ///< вход на границе счётной области
+    Port,     ///< вход на границе счётной области
+    Sensor,     ///< датчик-точка щелчком
+    SensorArc,  ///< дуга датчиков: центр -> радиус и начало -> раскрыв
+    SensorLine  ///< датчик-линия протяжкой
 };
 
 /// Что сейчас выделено. Выделять можно не только фигуру целиком, но и её сторону
@@ -43,7 +47,7 @@ enum class Tool {
 /// фигуры (`tpl::Shape::id`) или порта (`tpl::Port::id`) в задании.
 struct Selection {
     /// Что именно выделено (значения описаны после структуры).
-    enum Kind { Nothing, ShapeBody, ShapeEdge, ShapeVertex, PortBody };
+    enum Kind { Nothing, ShapeBody, ShapeEdge, ShapeVertex, PortBody, SensorBody };
     /// Вид выделения; `Nothing` — ничего не выделено.
     Kind kind = Nothing;
     int id = -1;     ///< номер фигуры или порта
@@ -190,6 +194,9 @@ public:
     ///
     /// Копия порта создаётся пассивной; набор фигур копируется одной правкой.
     void duplicateSelected();
+    /// @brief Ставит слои `ABSORBER_IDEAL` у открытых краёв области одной правкой (`tpl::idealFrame`).
+    /// @return Число добавленных прямоугольников; 0 — края уже закрыты или область мала.
+    int closeEdges();
     /// Скруглить углы: прямоугольник превращается в замкнутый контур с дугами,
     /// у ломаной скругляется выделенная вершина.
     /// @brief Скругляет углы прямоугольника или выделенную вершину ломаной (контура).
@@ -198,6 +205,8 @@ public:
     /// Бросить незаконченную ломаную / дугу.
     /// @brief Сбрасывает незаконченное рисование, протяжку и перетаскивание.
     void cancelDrawing();
+    /// @brief Идёт рисование: Esc бросает начатое.
+    bool drawing() const { return !m_chain.isEmpty() || m_arcSweep || m_creating; }
 
     /// Сшить несколько линий, дуг и контуров в ОДНУ фигуру.
     ///
@@ -218,6 +227,11 @@ public:
     ///                  наибольший разрыв); может быть `nullptr`.
     /// @return true — фигуры сшиты в одну, она встала на место первой и выделена.
     bool mergeShapes(const QVector<int> &ids, QString *why = nullptr);
+
+    /// @brief Открывает окно «Свойства шкалы» для профиля eps и N.
+    void openScale();
+    /// @brief Место шкалы профиля, пиксели окна; пусто — шкалы нет.
+    QRect scaleRect() const { return m_scaleRect; }
 
 signals:
     /// Поднимается ДО правки проекта: владелец снимает состояние для отмены.
@@ -403,12 +417,17 @@ private:
         QString formula;   ///< по чему считали — ключ кэша вместе с bounds
         QRectF bounds;     ///< границы фигуры в мм на момент расчёта
         int res = 0;       ///< длинная сторона картинки в точках — тоже ключ кэша
-        QImage image;      ///< значения, нормированные в цвет палитры
+        QSize size;             ///< точек сетки расчёта
+        QVector<double> values; ///< значения, верхняя строка первой; NaN — формула не определена
+        QImage image;      ///< значения в цветах шкалы: диапазон общий для всех профилей величины
+        QString colors;    ///< шкала и диапазон, для которых построена картинка
         /// Разобранная формула. Лежит рядом с полем, чтобы подсказка под курсором не
         /// разбирала строку заново на каждое движение мыши.
         tpl::ExprProgram prog;
         double lo = 0.0;   ///< минимум eps по области — подпись внизу шкалы
         double hi = 0.0;   ///< максимум — подпись вверху
+        QPointF origin;    ///< начало отсчёта формулы, мм
+        bool density = false; ///< поле концентрации N, а не eps
         /// true — поле посчитано и картинка годна.
         bool valid = false;
     };
@@ -431,11 +450,15 @@ private:
     /// @param[in]  mm         точка сцены, мм.
     /// @param[out] shapeName  имя фигуры, давшей значение; может быть `nullptr`.
     /// @return Значение eps верхней фигуры с профилем в точке.
-    std::optional<double> epsAt(const QPointF &mm, QString *shapeName) const;
+    std::optional<double> epsAt(const QPointF &mm, QString *shapeName, bool *density = nullptr) const;
     /// Вертикальная шкала значений у правого края. Рисуется, только когда на сцене
     /// есть хоть один профиль: пустая шкала — это шум.
     /// @param[in] p  рисовальщик (рисует в пикселях окна).
     void drawEpsColorBar(QPainter *p) const;
+    /// @brief Перед рисованием находит видимые профили eps и N и общий диапазон каждой величины.
+    void refreshProfiles() const;
+    /// @brief Картинка профиля фигуры в цветах шкалы; поле уже посчитано `epsField`.
+    const QImage &epsImage(const tpl::Shape &s) const;
 
     // --- рисование ---
     /// @brief Рисует фигуру: контур или заливку, стороны прямоугольника, поле eps,
@@ -450,6 +473,17 @@ private:
     /// @brief Рисует ручки выделенного объекта (квадраты и стрелку поворота).
     /// @param[in] p  рисовальщик.
     void drawHandles(QPainter *p) const;
+    /// @brief Рисует датчик: точку, дугу с точками или отрезок со стрелкой потока; с ошибкой — красным.
+    /// @param[in,out] p  кисть, координаты сцены
+    /// @param[in]     s  датчик
+    void drawSensor(QPainter *p, const tpl::Sensor &s) const;
+    /// @brief Ставит новый датчик, если место допустимо; иначе объясняет отказ у курсора.
+    /// @param[in] s  датчик без номера и имени
+    void commitNewSensor(tpl::Sensor s);
+    /// @brief Ищет датчик по номеру.
+    /// @param[in] id  номер (`tpl::Sensor::id`)
+    /// @return Датчик проекта; nullptr — нет.
+    tpl::Sensor *sensorById(int id) const;
     /// @brief Рисует линейки сверху и слева с подписями в единице `m_unit`.
     /// @param[in] p  рисовальщик.
     void drawRulers(QPainter *p) const;
@@ -597,6 +631,14 @@ private:
     /// Кэш полей eps по номеру фигуры. mutable: рисование — метод const, а считать
     /// поле по требованию всё равно приходится именно оттуда.
     mutable QHash<int, EpsField> m_epsCache;
+    /// Профили, закрытые другим вариантом того же места.
+    mutable QSet<int> m_covered;
+    /// Диапазон видимых профилей: [0] — eps, [1] — N; x — минимум, y — максимум.
+    mutable QPointF m_profileRange[2];
+    /// Есть ли видимые профили этой величины.
+    mutable bool m_profiles[2] = {false, false};
+    /// Место цветовой шкалы профиля, пиксели окна; пусто — шкалы нет.
+    mutable QRect m_scaleRect;
 
     // --- привязка ---
     /// Последний результат привязки (для метки на холсте).

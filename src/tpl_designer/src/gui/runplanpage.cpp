@@ -4,6 +4,9 @@
 /// Часть интерфейса редактора заданий.
 /// @see https://www.tamic.ru/docs/code/tpl-designer.html#gui-run
 #include "runplanpage.h"
+#include "numberinput.h"
+
+#include "seriesdialog.h"
 
 #include "dtheme.h"
 
@@ -86,7 +89,7 @@ RunPlanPage::RunPlanPage(QWidget *parent)
     sl->addWidget(m_sweepShapes);
     // Фабрика полей углов и оси: диапазон, знаки, единицы, пересчёт по готовому числу.
     const auto spin = [](double lo, double hi, int dec, const QString &suffix) {
-        auto *s = new QDoubleSpinBox;
+        auto *s = new tmcui::NumberBox;
         s->setRange(lo, hi);
         s->setDecimals(dec);
         s->setSuffix(suffix);
@@ -157,7 +160,26 @@ RunPlanPage::RunPlanPage(QWidget *parent)
         "во втором включено всё. Контуры — стенки — остаются в обоих.",
         "Creates two variants: in the first all fills (dielectric, plasma) are off, in "
         "the second everything is on. Outlines (walls) stay in both."));
-    vl->addWidget(m_preset);
+    auto *series = new QPushButton(tpl::tr("Серия по N, B, ν или eps…", "Series over N, B, ν or eps..."));
+    series->setObjectName(QStringLiteral("series"));
+    series->setToolTip(tpl::tr("Семейство кривых за один прогон: фигура заменяется вариантами с разными значениями выбранной величины.",
+        "A family of curves in a single run: the shape is replaced with variants that have different values of the chosen quantity."));
+    auto *presets = new QHBoxLayout;
+    presets->addWidget(m_preset, 1);
+    presets->addWidget(series, 1);
+    vl->addLayout(presets);
+    connect(series, &QPushButton::clicked, this, [this] {
+        if (!m_project)
+            return;
+        SeriesDialog d(*m_project, this);
+        if (d.exec() != QDialog::Accepted)
+            return;
+        emit aboutToEdit();
+        *m_project = d.result();
+        emit edited();
+        refresh();
+        m_variants->setCurrentRow(0);
+    });
 
     auto *row = new QHBoxLayout;
     auto *left = new QVBoxLayout;
@@ -279,7 +301,7 @@ RunPlanPage::RunPlanPage(QWidget *parent)
             for (double a = 0; a <= 180.0 + 1e-9; a += 5.0)
                 s.angles << a;
             for (const Shape &sh : m_project->shapes) {
-                if (sh.material != Material::Absorber)
+                if (!tpl::isAbsorber(sh.material))
                     s.shapeIds << sh.id;
             }
             s.enabled = true;
@@ -476,6 +498,8 @@ void RunPlanPage::rebuildPorts()
 
 void RunPlanPage::rebuildVariants()
 {
+    if (m_project)
+        findChild<QPushButton *>(QStringLiteral("series"))->setEnabled(SeriesDialog::possible(*m_project));
     if (!m_project)
         return;
     m_loading = true;

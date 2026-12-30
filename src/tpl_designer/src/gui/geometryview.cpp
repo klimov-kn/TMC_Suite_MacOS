@@ -10,6 +10,7 @@
 #include "placement.h"
 #include "settings.h"
 #include "dtheme.h"
+#include "colorscaledialog.h"
 
 #include <QContextMenuEvent>
 #include <QFontMetrics>
@@ -29,6 +30,7 @@
 #include <functional>
 #include <limits>
 #include "lang.h"
+#include "skin/tmcskin.h"
 
 using namespace tpl;
 
@@ -54,6 +56,8 @@ constexpr int kRolePortFrom = 200;
 constexpr int kRolePortTo = 201;
 /// Роль ручки поворота.
 constexpr int kRoleRotate = 300;
+/// Ручки датчика: 0 — радиус дуги или начало отрезка, 1 — конец отрезка, 2 и 3 — начало и конец дуги.
+constexpr int kRoleSensor = 400;
 
 /// @brief Возвращает цвет материала фигуры на холсте.
 /// @param[in] m  материал фигуры.
@@ -62,9 +66,10 @@ constexpr int kRoleRotate = 300;
 QColor materialColor(Material m)
 {
     switch (m) {
-    case Material::Metal:      return QColor(0xd7, 0xe2, 0xf0);
-    case Material::Magnetic:   return QColor(0x8f, 0x7a, 0xff);
-    case Material::Absorber:   return QColor(0xff, 0x9d, 0x5c);
+    case Material::Metal:      return tmcskin::color(0xd7e2f0);
+    case Material::Magnetic:   return tmcskin::color(0x8f7aff);
+    case Material::Absorber:
+    case Material::AbsorberIdeal: return tmcskin::color(0xff9d5c);
     case Material::Dielectric: return dtheme::accent();
     }
     return dtheme::text();
@@ -81,10 +86,10 @@ QColor materialColor(Material m)
 QColor plasmaColor(const tpl::Plasma &pl)
 {
     if (pl.hasN)
-        return QColor(0xff, 0x5c, 0xd0);
+        return tmcskin::color(0xff5cd0);
     if (pl.hasB)
-        return QColor(0x5c, 0xa8, 0xff);
-    return QColor(0xc0, 0x5c, 0xff);
+        return tmcskin::color(0x5ca8ff);
+    return tmcskin::color(0xc05cff);
 }
 
 /// @brief Возвращает цвет фигуры: плазменный, если у неё задана плазма, иначе цвет материала.
@@ -93,6 +98,16 @@ QColor plasmaColor(const tpl::Plasma &pl)
 QColor shapeColor(const tpl::Shape &s)
 {
     return s.plasma.any() ? plasmaColor(s.plasma) : materialColor(s.material);
+}
+
+/// Поле фигуры, которое рисуется градиентом: формула eps или концентрации N.
+/// @param[in] s  фигура.
+/// @return Формула; пусто — поля нет (число, готовый файл).
+QString fieldFormula(const tpl::Shape &s)
+{
+    if (s.hasEpsProfile())
+        return s.epsProfile.readsFile() ? QString() : s.epsProfile.formula.trimmed();
+    return s.plasma.hasN && s.plasma.nFile.trimmed().isEmpty() ? s.plasma.nFormula.trimmed() : QString();
 }
 
 /// Шаг сетки, кратный DELTA, но не мельче ~7 экранных пикселей: иначе каша.
@@ -560,7 +575,8 @@ QPointF GeometryView::toScene(const QPoint &viewPos) const
 {
     // При перетаскивании фигуры целиком берём только сетку: иначе фигура
     // рывками прыгала бы на чужие вершины вместо плавного хода.
-    const Snap s = findSnap(mapToScene(viewPos), !m_dragging);
+    // Точечный датчик — тоже только по сетке: вплотную к стенке ему стоять нельзя.
+    const Snap s = findSnap(mapToScene(viewPos), !m_dragging && m_tool != Tool::Sensor);
     const_cast<GeometryView *>(this)->m_lastSnap = s;
     return s.pos;
 }
@@ -595,6 +611,36 @@ Port *GeometryView::portById(int id)
 const Port *GeometryView::portById(int id) const
 {
     return const_cast<GeometryView *>(this)->portById(id);
+}
+
+tpl::Sensor *GeometryView::sensorById(int id) const
+{
+    if (m_project)
+        for (tpl::Sensor &s : m_project->sensors)
+            if (s.id == id)
+                return &s;
+    return nullptr;
+}
+
+void GeometryView::commitNewSensor(tpl::Sensor s)
+{
+    s.id = m_project->nextSensorId();
+    s.name = m_project->freshSensorName(s.kind);
+    // На недопустимое место датчик не ставится вовсе: причина — у курсора.
+    for (const tpl::SensorIssue &i : tpl::sensorIssues(*m_project, s)) {
+        if (i.error) {
+            m_note = i.text;
+            m_note.replace(QStringLiteral(": "), QStringLiteral(":\n"));
+            viewport()->update();
+            return;
+        }
+    }
+    beginEdit();
+    m_project->sensors << s;
+    m_sel = {Selection::SensorBody, s.id, -1};
+    m_multi.clear();
+    finishEdit();
+    emit selectionChanged();
 }
 
 int GeometryView::nextId() const
@@ -769,6 +815,20 @@ QVector<GeometryView::Handle> GeometryView::handles() const
     if (m_sel.isEmpty())
         return out;
 
+    if (m_sel.kind == Selection::SensorBody) {
+        const tpl::Sensor *s = sensorById(m_sel.id);
+        if (s && s->kind == tpl::Sensor::Kind::Line) {
+            out << Handle{s->a, kRoleSensor} << Handle{s->b, kRoleSensor + 1};
+        } else if (s && s->kind == tpl::Sensor::Kind::Arc) {
+            const auto at = [s](double fi) {
+                return s->a + QPointF(s->r * std::cos(fi * M_PI / 180.0), s->r * std::sin(fi * M_PI / 180.0));
+            };
+            out << Handle{at((s->fiMin + s->fiMax) / 2.0), kRoleSensor} << Handle{at(s->fiMin), kRoleSensor + 2}
+                << Handle{at(s->fiMax), kRoleSensor + 3};
+        }
+        return out;
+    }
+
     // Прямоугольник в языке задания всегда по осям — поворачивать его можно только
     // превратив в контур, а с разными сторонами это потеряло бы их материалы.
     const tpl::Shape *sel = shapeById(m_sel.id);
@@ -840,6 +900,16 @@ Selection GeometryView::pick(const QPoint &viewPos) const
     for (const Port &p : m_project->ports) {
         if (QLineF(mapFromScene(portCenter(p)), viewPos).length() <= kPortMarkerPx + 2.0)
             return {Selection::PortBody, p.id, -1};
+    }
+    // Датчик меньше любой фигуры и лежит поверх неё — иначе его было бы не взять.
+    for (int i = m_project->sensors.size() - 1; i >= 0; --i) {
+        const tpl::Sensor &s = m_project->sensors.at(i);
+        const QVector<QPointF> pts = s.kind == tpl::Sensor::Kind::Line ? QVector<QPointF>{s.a, s.b} : tpl::sensorPoints(s);
+        double best = pts.isEmpty() ? 1e9 : QLineF(mapFromScene(pts.first()), viewPos).length() - 4.0;
+        for (int k = 0; k + 1 < pts.size(); ++k)
+            best = std::min(best, distToSegment(viewPos, mapFromScene(pts.at(k)), mapFromScene(pts.at(k + 1))));
+        if (best <= kPickPx)
+            return {Selection::SensorBody, s.id, -1};
     }
     const tpl::Box &b = m_project->box;
     for (const Port &p : m_project->ports) {
@@ -982,6 +1052,7 @@ void GeometryView::setSelectedIds(const QVector<int> &ids)
 
 void GeometryView::drawBackground(QPainter *p, const QRectF &rect)
 {
+    refreshProfiles();
     p->fillRect(rect, dtheme::bg());
     if (!m_project)
         return;
@@ -1010,7 +1081,7 @@ void GeometryView::drawBackground(QPainter *p, const QRectF &rect)
     boxPen.setWidthF(1.5);
     boxPen.setStyle(Qt::DashLine);
     p->setPen(boxPen);
-    p->setBrush(QColor(0x13, 0x1a, 0x28, 120));
+    p->setBrush(tmcskin::color(QColor(0x13, 0x1a, 0x28, 120)));
     p->drawRect(QRectF(b.xMin, b.yMin, b.width(), b.height()));
 }
 
@@ -1026,8 +1097,7 @@ void GeometryView::drawShape(QPainter *p, const tpl::Shape &s) const
     // Фигуре с профилем ровная заливка не нужна: поверх ляжет посчитанное поле, и
     // ровный цвет только исказил бы его оттенки. Но у профиля ИЗ ФАЙЛА считать нечего
     // (среда лежит в чужом .eps, формулы нет), и без заливки фигура стала бы невидимой.
-    const bool gradient = s.hasEpsProfile() && !s.epsProfile.readsFile()
-                          && settings::values().epsGradient;
+    const bool gradient = !fieldFormula(s).isEmpty() && settings::values().epsGradient;
 
     // Край залитой области — не стенка, и выглядеть как стенка он не должен: тонкая
     // полупрозрачная линия вместо жирной. Жирной рисуется только то, что ядро
@@ -1070,10 +1140,10 @@ void GeometryView::drawShape(QPainter *p, const tpl::Shape &s) const
     // Неоднородная eps: заливаем посчитанным полем, а не ровным цветом. Иначе на
     // холсте видно «здесь диэлектрик», но не видно, где он гуще, — а вся суть профиля
     // именно в этом.
-    if (s.hasEpsProfile() && !s.epsProfile.readsFile() && settings::values().epsGradient) {
-        if (const EpsField *field = epsField(s)) {
-            const QRectF &b = field->bounds;
-            const QImage &img = field->image;
+    if (gradient) {
+        if (const EpsField *field = epsField(s); field && !m_covered.contains(s.id)) {
+            const QRectF b = field->bounds;
+            const QImage &img = epsImage(s);
             p->save();
             p->setClipPath(shapePath(s));
             // Ось Y сцены смотрит ВВЕРХ, а строки изображения идут сверху вниз.
@@ -1120,12 +1190,12 @@ void GeometryView::drawShape(QPainter *p, const tpl::Shape &s) const
             }
         };
         if (s.plasma.hasB)
-            hatch(QColor(0x5c, 0xa8, 0xff), true);
+            hatch(tmcskin::color(0x5ca8ff), true);
         if (s.plasma.hasY)
-            hatch(QColor(0xc0, 0x5c, 0xff), false);
+            hatch(tmcskin::color(0xc05cff), false);
         if (s.plasma.hasS) {
             // σ — горизонтальной штриховкой: диагонали уже заняты под B и Y.
-            QPen hp(QColor(0xff, 0x9f, 0x43));
+            QPen hp(tmcskin::color(0xff9f43));
             hp.setCosmetic(true);
             hp.setWidthF(1.2);
             p->setPen(hp);
@@ -1193,7 +1263,7 @@ void GeometryView::drawPort(QPainter *p, const Port &port) const
     p->setPen(QPen(dtheme::bg(), 2.0));
     p->drawEllipse(sc, r, r);
 
-    QPen mark(QColor(0x00, 0x00, 0x00));
+    QPen mark(tmcskin::light() ? Qt::white : Qt::black);
     mark.setWidthF(2.2);
     mark.setCapStyle(Qt::RoundCap);
     p->setPen(mark);
@@ -1204,6 +1274,64 @@ void GeometryView::drawPort(QPainter *p, const Port &port) const
         p->drawLine(sc + QPointF(-r * 0.36, -r * 0.36), sc + QPointF(r * 0.36, r * 0.36));
         p->drawLine(sc + QPointF(-r * 0.36, r * 0.36), sc + QPointF(r * 0.36, -r * 0.36));
     }
+    p->restore();
+}
+
+void GeometryView::drawSensor(QPainter *p, const tpl::Sensor &s) const
+{
+    const bool selected = m_sel.kind == Selection::SensorBody && m_sel.id == s.id;
+    bool wrong = false;
+    for (const tpl::SensorIssue &i : tpl::sensorIssues(*m_project, s))
+        wrong |= i.error;
+    const QColor color = wrong ? dtheme::danger() : tmcskin::color(0xd28bff);
+    p->save();
+    p->resetTransform();
+    p->setRenderHint(QPainter::Antialiasing, true);
+    QPen pen(color);
+    pen.setWidthF(selected ? 3.0 : 1.8);
+    p->setPen(pen);
+    p->setBrush(Qt::NoBrush);
+    QPointF label = mapFromScene(s.a);
+    if (s.kind == tpl::Sensor::Kind::Point) {
+        const QPointF c = label;
+        p->drawEllipse(c, 6.0, 6.0);
+        p->drawLine(c + QPointF(-10, 0), c + QPointF(10, 0));
+        p->drawLine(c + QPointF(0, -10), c + QPointF(0, 10));
+    } else if (s.kind == tpl::Sensor::Kind::Arc) {
+        const QVector<QPointF> pts = tpl::sensorPoints(s);
+        QPolygonF run;
+        for (const QPointF &pt : pts)
+            run << mapFromScene(pt);
+        p->drawPolyline(run);
+        // Точки видны, пока не сливаются.
+        if (run.size() > 1 && QLineF(run[0], run[1]).length() > 7.0) {
+            p->setBrush(color);
+            for (const QPointF &c : run)
+                p->drawEllipse(c, 2.0, 2.0);
+            p->setBrush(Qt::NoBrush);
+        }
+        if (selected) {
+            const QPointF c = mapFromScene(s.a);
+            p->drawLine(c + QPointF(-5, 0), c + QPointF(5, 0));
+            p->drawLine(c + QPointF(0, -5), c + QPointF(0, 5));
+        }
+        if (!run.isEmpty())
+            label = run[run.size() / 4]; // не в середине: там чаще всего стоит точечный датчик
+    } else {
+        const QPointF a = mapFromScene(s.a), b = mapFromScene(s.b), m = (a + b) / 2.0, d = b - a;
+        p->drawLine(a, b);
+        // Стрелка — куда поток считается положительным: вправо от направления отрезка.
+        const double len = std::hypot(d.x(), d.y());
+        if (len > 1.0) {
+            const QPointF n(-d.y() / len, d.x() / len), t(d.x() / len, d.y() / len);
+            const QPointF tip = m + n * 20.0;
+            p->drawLine(m, tip);
+            p->drawLine(tip, tip - n * 7.0 + t * 4.0);
+            p->drawLine(tip, tip - n * 7.0 - t * 4.0);
+        }
+        label = m;
+    }
+    p->drawText(label + QPointF(10, -9), s.name);
     p->restore();
 }
 
@@ -1250,7 +1378,7 @@ int GeometryView::epsResolution() const
     int n = 0;
     for (const tpl::Shape &s : m_project->shapes) {
         // Профиль из файла поля не рисует — и бюджет точек ему выделять незачем.
-        if (s.hasEpsProfile() && !s.epsProfile.readsFile())
+        if (!fieldFormula(s).isEmpty())
             ++n;
     }
     if (n <= 1)
@@ -1263,28 +1391,30 @@ int GeometryView::epsResolution() const
 
 const GeometryView::EpsField *GeometryView::epsField(const tpl::Shape &s) const
 {
-    if (!s.hasEpsProfile())
-        return nullptr;
     // Готовое распределение из .eps: формулы нет, считать в узлах нечего. Читать
     // чужой двоичный файл ради картинки редактор не берётся — это отдельная работа
     // (FieldView), а соврать гладким полем было бы хуже, чем не рисовать ничего.
-    if (s.epsProfile.readsFile())
+    const QString formula = fieldFormula(s);
+    if (formula.isEmpty())
         return nullptr;
+    const bool density = !s.hasEpsProfile();
+    const QPointF o = density ? tpl::plasmaOrigin(s) : s.epsOrigin();
 
     double xLo = 0, xHi = 0, yLo = 0, yHi = 0;
     s.bounds(&xLo, &xHi, &yLo, &yHi);
     const QRectF bounds(xLo, yLo, xHi - xLo, yHi - yLo);
-    const QString formula = s.epsProfile.formula.trimmed();
     const int longSide = epsResolution();
 
     EpsField &f = m_epsCache[s.id];
-    if (f.valid && f.formula == formula && f.bounds == bounds && f.res == longSide)
+    if (f.valid && f.formula == formula && f.bounds == bounds && f.res == longSide && f.origin == o)
         return &f;
 
     f = EpsField{};
     f.formula = formula;
     f.bounds = bounds;
     f.res = longSide;
+    f.origin = o;
+    f.density = density;
     if (bounds.width() <= 0.0 || bounds.height() <= 0.0)
         return nullptr;
 
@@ -1301,11 +1431,8 @@ const GeometryView::EpsField *GeometryView::epsField(const tpl::Shape &s) const
     const int w = (aspect <= 1.0) ? longSide : std::max(2, int(longSide / aspect));
     const int h = (aspect <= 1.0) ? std::max(2, int(longSide * aspect)) : longSide;
 
-    // Координаты в формуле отсчитываются от ЦЕНТРА фигуры — ровно так же, как их
-    // подставит ядро: эмиттер ставит анкер блока в центр, а `SetYLineForDiel`
-    // вычитает анкер прежде чем звать CalcEps.
-    const QPointF o = s.epsOrigin();
-
+    // Координаты в формуле отсчитываются от анкера блока — ровно так же, как их
+    // подставит ядро: `SetYLineForDiel` вычитает анкер прежде чем звать CalcEps.
     QVector<double> raw(w * h, 0.0);
     QVector<bool> ok(w * h, false);
     bool any = false;
@@ -1333,30 +1460,82 @@ const GeometryView::EpsField *GeometryView::epsField(const tpl::Shape &s) const
 
     f.lo = lo;
     f.hi = hi;
-    f.image = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
-    f.image.fill(Qt::transparent);
-
-    // Постоянное поле (формула без координат) — законный случай: тогда шкала выродится
-    // в точку, а вся область должна получить один цвет, а не случайный из-за деления
-    // на нулевой размах.
-    const double span = hi - lo;
-    const settings::Palette pal = settings::values().palette;
-    for (int j = 0; j < h; ++j) {
-        for (int i = 0; i < w; ++i) {
-            const int k = j * w + i;
-            if (!ok[k])
-                continue;
-            const double t = (span > 1e-12) ? (raw[k] - lo) / span : 0.5;
-            QColor c = settings::paletteColor(pal, t);
-            c.setAlpha(190); // сквозь заливку должна просвечивать сетка
-            f.image.setPixelColor(i, j, c);
-        }
-    }
+    f.size = QSize(w, h);
+    f.values.resize(w * h);
+    for (int k = 0; k < w * h; ++k)
+        f.values[k] = ok[k] ? raw[k] : std::numeric_limits<double>::quiet_NaN();
     f.valid = true;
     return &f;
 }
 
-std::optional<double> GeometryView::epsAt(const QPointF &mm, QString *shapeName) const
+void GeometryView::refreshProfiles() const
+{
+    m_covered.clear();
+    m_profileRange[0] = m_profileRange[1] = QPointF();
+    m_profiles[0] = m_profiles[1] = false;
+    if (!m_project)
+        return;
+    // Варианты задания-серии лежат на одном месте: виден выбранный, иначе верхний.
+    QHash<QString, int> shown;
+    QHash<QString, bool> chosen;
+    for (const tpl::Shape &s : m_project->shapes) {
+        const EpsField *f = epsField(s);
+        if (!f)
+            continue;
+        const QRectF &b = f->bounds;
+        const QString place = QString::asprintf("%d|%d|%.6g|%.6g|%.6g|%.6g", int(s.kind), int(f->density), b.x(), b.y(), b.width(), b.height());
+        const bool selected = (m_sel.id == s.id && m_sel.kind != Selection::PortBody && m_sel.kind != Selection::SensorBody) || m_multi.contains(s.id);
+        const auto before = shown.constFind(place);
+        if (before != shown.constEnd()) {
+            if (chosen.value(place) && !selected) {
+                m_covered.insert(s.id);
+                continue;
+            }
+            m_covered.insert(before.value());
+        }
+        shown[place] = s.id;
+        chosen[place] = selected;
+    }
+    for (const tpl::Shape &s : m_project->shapes) {
+        const EpsField *f = epsField(s);
+        if (!f || m_covered.contains(s.id))
+            continue;
+        QPointF &r = m_profileRange[f->density];
+        r = m_profiles[f->density] ? QPointF(std::min(r.x(), f->lo), std::max(r.y(), f->hi)) : QPointF(f->lo, f->hi);
+        m_profiles[f->density] = true;
+    }
+}
+
+const QImage &GeometryView::epsImage(const tpl::Shape &s) const
+{
+    EpsField &f = m_epsCache[s.id];
+    const double lo = m_profileRange[f.density].x(), hi = m_profileRange[f.density].y();
+    const colorscale::Choice pick = settings::values().scale;
+    const QString colors = colorscale::toText(pick) + QString::asprintf("|%.17g|%.17g", lo, hi);
+    if (f.colors == colors && !f.image.isNull())
+        return f.image;
+    f.colors = colors;
+    f.image = QImage(f.size, QImage::Format_ARGB32_Premultiplied);
+    f.image.fill(Qt::transparent);
+
+    // Постоянное поле (формула без координат) — законный случай: вся область получает
+    // один цвет, а не случайный из-за деления на нулевой размах.
+    const double span = hi - lo;
+    const QImage strip = colorscale::strip(colorscale::find(pick.id, settings::standardScale().id), pick, 1024);
+    for (int j = 0; j < f.size.height(); ++j)
+        for (int i = 0; i < f.size.width(); ++i) {
+            const double v = f.values[j * f.size.width() + i];
+            if (std::isnan(v))
+                continue;
+            const double t = span > 1e-12 ? (v - lo) / span : 0.5;
+            QColor c = strip.pixelColor(int(std::lround(t * 1023)), 0);
+            c.setAlpha(190); // сквозь заливку должна просвечивать сетка
+            f.image.setPixelColor(i, j, c);
+        }
+    return f.image;
+}
+
+std::optional<double> GeometryView::epsAt(const QPointF &mm, QString *shapeName, bool *density) const
 {
     if (!m_project)
         return std::nullopt;
@@ -1365,19 +1544,19 @@ std::optional<double> GeometryView::epsAt(const QPointF &mm, QString *shapeName)
     // что рисуется поверх остальных.
     for (int i = m_project->shapes.size() - 1; i >= 0; --i) {
         const tpl::Shape &s = m_project->shapes.at(i);
-        if (!s.hasEpsProfile())
-            continue;
         if (!shapePath(s).contains(mm))
             continue;
         // Через кэш: формула уже разобрана для заливки, второй раз разбирать её на
         // каждое движение мыши незачем.
         const EpsField *field = epsField(s);
-        if (!field)
+        if (!field || m_covered.contains(s.id))
             continue;
-        const QPointF o = s.epsOrigin();
+        const QPointF o = field->origin;
         const auto v = field->prog.evalEps(mm.x() - o.x(), mm.y() - o.y());
         if (!v)
             continue;
+        if (density)
+            *density = field->density;
         if (shapeName)
             *shapeName = s.name.isEmpty() ? tpl::tr("фигура %1", "shape %1").arg(s.id) : s.name;
         return v;
@@ -1385,25 +1564,36 @@ std::optional<double> GeometryView::epsAt(const QPointF &mm, QString *shapeName)
     return std::nullopt;
 }
 
+void GeometryView::openScale()
+{
+    ColorScaleSetup setup;
+    setup.title = tpl::tr("профиль eps и N", "eps and N profile");
+    setup.uses = colorscale::Magnitude;
+    setup.standard = settings::standardScale();
+    setup.limits = false;   // пределы — размах профиля
+    ColorScaleState state;
+    state.choice = settings::values().scale;
+    ColorScaleDialog::openFor(setup, state, [this](const ColorScaleState &s) {
+        settings::Values v = settings::values();
+        v.scale = s.choice;
+        settings::setValues(v);
+        m_epsCache.clear();     // у своей шкалы могли измениться сами цвета
+        viewport()->update();
+    }, this);
+}
+
 void GeometryView::drawEpsColorBar(QPainter *p) const
 {
+    m_scaleRect = QRect();
     if (!m_project || !settings::values().epsColorBar)
         return;
 
-    // Шкала общая на все профили: диапазон берём по объединению, иначе два одинаковых
-    // цвета в разных фигурах означали бы разные eps, и шкала обманывала бы.
-    bool any = false;
-    double lo = 0.0, hi = 0.0;
-    for (const tpl::Shape &s : m_project->shapes) {
-        const EpsField *f = epsField(s);
-        if (!f)
-            continue;
-        lo = any ? std::min(lo, f->lo) : f->lo;
-        hi = any ? std::max(hi, f->hi) : f->hi;
-        any = true;
-    }
-    if (!any)
+    // Шкала одна: диапазон — объединение профилей одной величины. Если на сцене есть и eps, и N,
+    // шкала показывает eps, а N видна в подсказке под курсором.
+    const bool density = !m_profiles[0];
+    if (!m_profiles[density])
         return;
+    const double lo = m_profileRange[density].x(), hi = m_profileRange[density].y();
 
     p->save();
     p->resetTransform();
@@ -1416,7 +1606,11 @@ void GeometryView::drawEpsColorBar(QPainter *p) const
     const int vw = viewport()->width();
     const int vh = viewport()->height();
     const int barW = 16;
-    const int labelW = std::max(fm.horizontalAdvance(QStringLiteral("00.000")), 44);
+    constexpr int ticks = 5;    // меньше — не видно формы профиля, больше — подписи слипаются
+    const auto label = [&](int i) { return QString::asprintf("%.3g", lo + (hi - lo) * i / (ticks - 1)); };
+    int labelW = 44;
+    for (int i = 0; i < ticks; ++i)
+        labelW = std::max(labelW, fm.horizontalAdvance(label(i)) + 2);
     const int right = vw - 12;
     const int top = int(kRulerPx) + 26;
     const int bottom = vh - 26;
@@ -1428,16 +1622,18 @@ void GeometryView::drawEpsColorBar(QPainter *p) const
 
     // Подложка под шкалу и подписи: поверх геометрии текст иначе не прочесть.
     p->setPen(Qt::NoPen);
-    p->setBrush(QColor(0x0a, 0x0e, 0x16, 215));
+    p->setBrush(tmcskin::color(QColor(0x0a, 0x0e, 0x16, 215)));
     p->drawRoundedRect(QRect(bar.left() - 8, bar.top() - 22, barW + labelW + 14,
                              bar.height() + 34),
                        8, 8);
 
     // Сама полоса: сверху максимум, снизу минимум — как просили и как принято.
-    const settings::Palette pal = settings::values().palette;
+    const colorscale::Choice pick = settings::values().scale;
+    const colorscale::Scale scale = colorscale::find(pick.id, settings::standardScale().id);
+    m_scaleRect = QRect(bar.left() - 8, bar.top() - 22, barW + labelW + 14, bar.height() + 34);
     for (int y = 0; y < bar.height(); ++y) {
         const double t = 1.0 - double(y) / std::max(1, bar.height() - 1);
-        p->setPen(settings::paletteColor(pal, t));
+        p->setPen(colorscale::colorAt(scale, pick, t));
         p->drawLine(bar.left(), bar.top() + y, bar.right(), bar.top() + y);
     }
     p->setPen(QPen(dtheme::line(), 1.0));
@@ -1446,17 +1642,14 @@ void GeometryView::drawEpsColorBar(QPainter *p) const
 
     p->setPen(dtheme::textDim());
     p->drawText(QRect(bar.left() - 8, bar.top() - 20, barW + labelW + 14, 16),
-                Qt::AlignCenter, QStringLiteral("eps"));
+                Qt::AlignCenter, density ? tpl::tr("N, м^-3", "N, m^-3") : QStringLiteral("eps"));
 
-    // Пять делений: меньше — не видно формы профиля, больше — подписи слипаются.
-    const int ticks = 5;
     p->setPen(dtheme::text());
     for (int i = 0; i < ticks; ++i) {
         const double t = double(i) / (ticks - 1);
         const int y = bar.bottom() - int(t * (bar.height() - 1));
-        const double value = lo + (hi - lo) * t;
         p->drawText(QRect(bar.right() + 5, y - fm.height() / 2, labelW, fm.height()),
-                    Qt::AlignLeft | Qt::AlignVCenter, QString::asprintf("%.3g", value));
+                    Qt::AlignLeft | Qt::AlignVCenter, label(i));
     }
     p->restore();
 }
@@ -1476,10 +1669,12 @@ void GeometryView::drawTip(QPainter *p, const QPoint &at, const QString &text) c
     // Не даём подсказке уехать за край: её читают именно тогда, когда курсор у границы.
     if (box.right() > viewport()->width() - 4)
         box.moveRight(at.x() - 12);
+    if (box.left() < 26) // длинная строка не помещается ни справа, ни слева: прижимаем к линейке
+        box.moveLeft(26);
     if (box.top() < 4)
         box.moveTop(at.y() + 18);
 
-    p->setBrush(QColor(0x0a, 0x0e, 0x16, 235));
+    p->setBrush(tmcskin::color(QColor(0x0a, 0x0e, 0x16, 235)));
     p->setPen(QPen(dtheme::accent(), 1.0));
     p->drawRoundedRect(box, 7, 7);
     p->setPen(dtheme::text());
@@ -1505,7 +1700,7 @@ void GeometryView::drawRulers(QPainter *p) const
     const int w = viewport()->width();
     const int h = viewport()->height();
     p->setPen(Qt::NoPen);
-    p->setBrush(QColor(0x13, 0x1a, 0x28, 232));
+    p->setBrush(tmcskin::color(QColor(0x13, 0x1a, 0x28, 232)));
     p->drawRect(QRectF(0, 0, w, kRulerPx));
     p->drawRect(QRectF(0, kRulerPx, kRulerPx, h - kRulerPx));
 
@@ -1605,7 +1800,12 @@ void GeometryView::drawPreview(QPainter *p) const
         p->drawRect(r);
         tip = QStringLiteral("%1 x %2 %3")
                   .arg(r.width() / k, 0, 'g', 6).arg(r.height() / k, 0, 'g', 6).arg(u);
-    } else if (m_creating && (m_tool == Tool::Circle || m_tool == Tool::Arc) && !m_arcSweep) {
+    } else if (m_creating && m_tool == Tool::SensorLine) {
+        QPointF from, to;
+        dragEnds(&from, &to);
+        p->drawLine(from, to);
+        tip = QStringLiteral("L = %1 %2").arg(QLineF(from, to).length() / k, 0, 'g', 6).arg(u);
+    } else if (m_creating && (m_tool == Tool::Circle || m_tool == Tool::Arc || m_tool == Tool::SensorArc) && !m_arcSweep) {
         const double r = QLineF(m_startMm, m_cursor).length();
         p->drawEllipse(m_startMm, r, r);
         p->drawLine(m_startMm, m_cursor);
@@ -1621,7 +1821,8 @@ void GeometryView::drawPreview(QPainter *p) const
         path.moveTo(m_arcCenter);
         for (const QPointF &pt : pts)
             path.lineTo(pt);
-        path.closeSubpath();
+        if (m_tool != Tool::SensorArc)
+            path.closeSubpath();
         p->drawPath(path);
         tip = tpl::tr("R = %1 %2, раскрыв %3 град", "R = %1 %2, span %3 deg")
                   .arg(m_arcR / k, 0, 'g', 6).arg(u).arg(span * 180.0 / M_PI, 0, 'f', 1);
@@ -1745,10 +1946,12 @@ void GeometryView::drawPreview(QPainter *p) const
     // Держится, только пока курсор в области с профилем: ушёл — строка исчезла.
     if (settings::values().epsTooltip) {
         QString name;
-        if (const auto v = epsAt(m_rawCursor, &name)) {
+        bool density = false;
+        if (const auto v = epsAt(m_rawCursor, &name, &density)) {
             tip += (tip.isEmpty() ? QString() : QStringLiteral("\n"))
-                   + QStringLiteral("%1: eps = %2")
-                         .arg(name, QString::asprintf("%.4g", *v));
+                   + QStringLiteral("%1: %2 = %3%4")
+                         .arg(name, density ? QStringLiteral("N") : QStringLiteral("eps"), QString::asprintf("%.4g", *v),
+                              density ? tpl::tr(" м^-3", " m^-3") : QString());
         }
     }
 
@@ -1837,6 +2040,8 @@ void GeometryView::drawForeground(QPainter *p, const QRectF &)
     drawSweep(p);
     for (const Port &port : m_project->ports)
         drawPort(p, port);
+    for (const tpl::Sensor &s : m_project->sensors)
+        drawSensor(p, s);
 
     // Картинка: только то, что посчитает ядро. Ни ручек, ни линеек, ни подсказок.
     if (m_preview)
@@ -1846,9 +2051,8 @@ void GeometryView::drawForeground(QPainter *p, const QRectF &)
     // области, и снаружи него должно быть свободное пространство. Пунктир показывает
     // правило глазами — плазма за ним или поглотитель поперёк него видны сразу.
     if (m_project->output.directionalPattern && m_project->delta > 0.0) {
-        const double mg = tpl::patternContourMargin(*m_project);
-        const tpl::Box &b = m_project->box;
-        if (b.xMax - b.xMin > 2.0 * mg && b.yMax - b.yMin > 2.0 * mg) {
+        const tpl::Box c = tpl::patternContour(*m_project);
+        if (c.xMax > c.xMin && c.yMax > c.yMin) {
             QPen cp(dtheme::warn());
             cp.setCosmetic(true);
             cp.setWidthF(1.2);
@@ -1856,7 +2060,7 @@ void GeometryView::drawForeground(QPainter *p, const QRectF &)
             p->save();
             p->setPen(cp);
             p->setBrush(Qt::NoBrush);
-            p->drawRect(QRectF(QPointF(b.xMin + mg, b.yMin + mg), QPointF(b.xMax - mg, b.yMax - mg)));
+            p->drawRect(QRectF(QPointF(c.xMin, c.yMin), QPointF(c.xMax, c.yMax)));
             p->restore();
         }
     }
@@ -1915,6 +2119,23 @@ void GeometryView::finishEdit()
     emit projectEdited();
 }
 
+int GeometryView::closeEdges()
+{
+    if (!m_project)
+        return 0;
+    const QVector<tpl::Shape> add = tpl::idealFrame(*m_project);
+    if (add.isEmpty())
+        return 0;
+    beginEdit();
+    for (tpl::Shape s : add) {
+        s.id = nextId();
+        m_project->shapes << s;
+    }
+    finishEdit();
+    emit selectionChanged();
+    return int(add.size());
+}
+
 void GeometryView::commitNewShape(const tpl::Shape &s)
 {
     beginEdit();
@@ -1936,6 +2157,10 @@ void GeometryView::mousePressEvent(QMouseEvent *e)
     }
     setFocus();
     m_shiftHeld = e->modifiers() & Qt::ShiftModifier;
+    if (m_chain.isEmpty() && m_scaleRect.contains(e->pos())) { // щелчок по шкале не рисует и не снимает выделение
+        e->accept();
+        return;
+    }
 
     // ⚠️ Ctrl+ЛКМ раньше сдвигал холст, теперь набирает выделение (решение 2026-09-06).
     //
@@ -2027,6 +2252,40 @@ void GeometryView::mousePressEvent(QMouseEvent *e)
         m_creating = true;
         m_startMm = mm;
         m_startRaw = m_rawCursor;
+        e->accept();
+        return;
+    case Tool::Sensor: {
+        tpl::Sensor s;
+        s.a = mm;
+        commitNewSensor(s);
+        e->accept();
+        return;
+    }
+    case Tool::SensorLine:
+        m_creating = true;
+        m_startMm = mm;
+        m_startRaw = m_rawCursor;
+        e->accept();
+        return;
+    case Tool::SensorArc:
+        if (m_arcSweep) {
+            tpl::Sensor s;
+            s.kind = tpl::Sensor::Kind::Arc;
+            s.a = m_arcCenter;
+            s.r = m_arcR;
+            // Углы — до градуса: так читается ось графика, поправить можно справа.
+            s.fiMin = std::round(m_arcFrom * 180.0 / M_PI);
+            s.fiMax = std::round(std::atan2(mm.y() - m_arcCenter.y(), mm.x() - m_arcCenter.x()) * 180.0 / M_PI);
+            while (s.fiMax <= s.fiMin)
+                s.fiMax += 360.0;
+            m_arcSweep = false;
+            commitNewSensor(s);
+            updateHint();
+        } else {
+            m_creating = true;
+            m_startMm = mm;
+            m_startRaw = m_rawCursor;
+        }
         e->accept();
         return;
     case Tool::Arc:
@@ -2225,6 +2484,10 @@ void GeometryView::mouseReleaseEvent(QMouseEvent *e)
     }
     if (m_dragging) {
         m_dragging = false;
+        // За область точка не уходит: поля там нет, ядро такой датчик отвергнет.
+        if (m_sel.kind == Selection::SensorBody)
+            if (tpl::Sensor *s = sensorById(m_sel.id); s && s->kind == tpl::Sensor::Kind::Point)
+                s->a = tpl::insideForSensor(*m_project, s->a);
         m_excludeId = -1;
         finishEdit();
         e->accept();
@@ -2278,6 +2541,21 @@ void GeometryView::mouseReleaseEvent(QMouseEvent *e)
         commitNewShape(s);
         break;
     }
+    case Tool::SensorLine: {
+        QPointF from, to;
+        dragEnds(&from, &to);
+        if (QLineF(from, to).length() < step * (1.0 - 1e-6)) {
+            noteTooSmall();
+            break;
+        }
+        tpl::Sensor s;
+        s.kind = tpl::Sensor::Kind::Line;
+        s.a = from;
+        s.b = to;
+        commitNewSensor(s);
+        break;
+    }
+    case Tool::SensorArc:
     case Tool::Arc: {
         const double r = QLineF(m_startMm, mm).length();
         if (r < step * (1.0 - 1e-6)) {
@@ -2346,6 +2624,11 @@ void GeometryView::mouseDoubleClickEvent(QMouseEvent *e)
         e->accept();
         return;
     }
+    if (m_scaleRect.contains(e->pos())) {
+        openScale();
+        e->accept();
+        return;
+    }
     if (m_tool == Tool::Select) {
         const Selection s = pick(e->pos());
         if (!s.isEmpty()) {
@@ -2407,6 +2690,12 @@ void GeometryView::contextMenuEvent(QContextMenuEvent *e)
     }
     if (!m_chain.isEmpty())
         return; // правая кнопка сейчас завершает ломаную
+    if (m_scaleRect.contains(e->pos())) {
+        QMenu menu(this);
+        menu.addAction(tpl::tr("Свойства шкалы…", "Scale properties..."), this, [this] { openScale(); });
+        menu.exec(e->globalPos());
+        return;
+    }
 
     const Selection s = pick(e->pos());
 
@@ -2473,6 +2762,28 @@ void GeometryView::contextMenuEvent(QContextMenuEvent *e)
 
 void GeometryView::applyHandleDrag(const QPointF &mm)
 {
+    if (m_handle >= kRoleSensor) {
+        tpl::Sensor *s = sensorById(m_sel.id);
+        if (!s)
+            return;
+        const QPointF d = mm - s->a;
+        const double fi = std::atan2(d.y(), d.x()) * 180.0 / M_PI;
+        // Угол — ближайший к прежнему оборот, чтобы дуга не прыгала через полный круг.
+        const auto near = [fi](double old) { return std::round((fi + 360.0 * std::round((old - fi) / 360.0)) * 10.0) / 10.0; };
+        switch (m_handle - kRoleSensor) {
+        case 0:
+            if (s->kind == tpl::Sensor::Kind::Line)
+                s->a = mm;
+            else
+                s->r = std::max(std::hypot(d.x(), d.y()), gridStep());
+            break;
+        case 1: s->b = mm; break;
+        case 2: s->fiMin = std::clamp(near(s->fiMin), s->fiMax - 360.0, s->fiMax); break;
+        case 3: s->fiMax = std::clamp(near(s->fiMax), s->fiMin, s->fiMin + 360.0); break;
+        default: break;
+        }
+        return;
+    }
     if (m_handle >= kRolePortFrom && m_handle <= kRolePortTo) {
         Port *p = portById(m_sel.id);
         if (!p || !m_project)
@@ -2659,13 +2970,17 @@ void GeometryView::moveSelection(const QPointF &delta)
             tpl::Shape *s = shapeById(id);
             if (!s)
                 continue;
-            s->xMin += delta.x(); s->xMax += delta.x();
-            s->yMin += delta.y(); s->yMax += delta.y();
-            s->center += delta;
-            for (QPointF &pt : s->points)
-                pt += delta;
+            tpl::translateShape(s, delta);
         }
         m_epsCache.clear();
+        return;
+    }
+
+    if (m_sel.kind == Selection::SensorBody) {
+        if (tpl::Sensor *s = sensorById(m_sel.id)) {
+            s->a += delta;
+            s->b += delta;
+        }
         return;
     }
 
@@ -2692,22 +3007,8 @@ void GeometryView::moveSelection(const QPointF &delta)
     }
 
     tpl::Shape *s = shapeById(m_sel.id);
-    if (!s)
-        return;
-    switch (s->kind) {
-    case ShapeKind::Rectangle:
-        s->xMin += delta.x(); s->xMax += delta.x();
-        s->yMin += delta.y(); s->yMax += delta.y();
-        break;
-    case ShapeKind::Circle:
-        s->center += delta;
-        break;
-    case ShapeKind::Polygon:
-    case ShapeKind::Polyline:
-        for (QPointF &pt : s->points)
-            pt += delta;
-        break;
-    }
+    if (s)
+        tpl::translateShape(s, delta);
 }
 
 QVector<QPointF> GeometryView::arcThroughChain(const QPointF &through) const
@@ -2996,6 +3297,15 @@ void GeometryView::deleteSelected()
     }
 
     beginEdit();
+    for (int i = 0; i < m_project->sensors.size(); ++i) {
+        if (m_project->sensors.at(i).id == m_sel.id) {
+            m_project->sensors.removeAt(i);
+            m_sel = {};
+            finishEdit();
+            emit selectionChanged();
+            return;
+        }
+    }
     for (int i = 0; i < m_project->shapes.size(); ++i) {
         if (m_project->shapes.at(i).id == m_sel.id) {
             m_project->shapes.removeAt(i);
@@ -3037,10 +3347,7 @@ void GeometryView::duplicateSelected()
             tpl::Shape s = *from;
             s.id = free++;
             s.name = tpl::tr("%1 (копия)", "%1 (copy)").arg(from->name);
-            s.xMin += d; s.xMax += d; s.yMin += d; s.yMax += d;
-            s.center += QPointF(d, d);
-            for (QPointF &pt : s.points)
-                pt += QPointF(d, d);
+            tpl::translateShape(&s, {d, d});
             m_project->shapes << s;
             copies << s.id;
         }
@@ -3056,11 +3363,23 @@ void GeometryView::duplicateSelected()
         tpl::Shape s = *src;
         s.id = nextId();
         s.name = tpl::tr("%1 (копия)", "%1 (copy)").arg(src->name);
-        s.xMin += d; s.xMax += d; s.yMin += d; s.yMax += d;
-        s.center += QPointF(d, d);
-        for (QPointF &pt : s.points)
-            pt += QPointF(d, d);
+        tpl::translateShape(&s, {d, d});
         commitNewShape(s);
+        return;
+    }
+    if (const tpl::Sensor *src = sensorById(m_sel.id)) {
+        tpl::Sensor s = *src;
+        s.id = m_project->nextSensorId();
+        s.name = m_project->freshSensorName(s.kind);
+        s.a += QPointF(d, d);
+        s.b += QPointF(d, d);
+        if (s.kind == tpl::Sensor::Kind::Point)
+            s.a = tpl::insideForSensor(*m_project, s.a);
+        beginEdit();
+        m_project->sensors << s;
+        m_sel = {Selection::SensorBody, s.id, -1};
+        finishEdit();
+        emit selectionChanged();
         return;
     }
     if (const Port *src = portById(m_sel.id)) {
@@ -3177,26 +3496,27 @@ void GeometryView::updateHint()
                           "Ctrl+клик снимает лишнюю.",
                           "Shapes selected: %1. Drag to move them all, Del to delete them all. Right "
                           "button: join into one shape. Ctrl+click deselects one.").arg(m_multi.size())
-                : tpl::tr("Клик — выделить, Ctrl+клик — набрать несколько. "
-                          "Тянуть — двигать, квадратики — размер, стрелка — "
-                          "поворот. Del — удалить.",
-                          "Click to select, Ctrl+click to pick several. Drag to move, squares to resize, "
-                          "arrow to rotate. Del to delete.");
+                : tpl::tr("Клик — выделить, Ctrl+клик — несколько. Тянуть — двигать, Del — удалить. "
+                          "Колесо — масштаб, Alt+тянуть — сдвиг.",
+                          "Click to select, Ctrl+click for several. Drag to move, Del to delete. "
+                          "Wheel to zoom, Alt+drag to pan.");
         break;
     case Tool::Rect:
         h = tpl::tr("Нажмите и протяните прямоугольник.", "Press and drag a rectangle.");
         break;
     case Tool::Line:
         h = m_chain.isEmpty()
-                ? tpl::tr("Клик — первая точка линии.", "Click: first point of the line.")
+                ? tpl::tr("Клик — первая точка линии. Shift держит угол кратным 45°.", "Click: first point of the line. Shift keeps the angle a multiple of 45°.")
                 : tpl::tr("Клик — следующая точка. Двойной клик, Enter или правая "
-                          "кнопка — закончить.",
-                          "Click: next point. Double-click, Enter or right button to finish.");
+                          "кнопка — закончить, Esc — бросить.",
+                          "Click: next point. Double-click, Enter or right button to finish, Esc discards.");
         break;
     case Tool::Contour:
         h = m_chain.isEmpty()
-                ? tpl::tr("Клик — первая вершина замкнутого контура.", "Click: first vertex of the closed polygon.")
-                : tpl::tr("Клик — следующая вершина. Двойной клик или Enter замыкает.", "Click: next vertex. Double-click or Enter closes it.");
+                ? tpl::tr("Клик — первая вершина замкнутого контура. Shift держит угол кратным 45°.",
+                          "Click: first vertex of the closed polygon. Shift keeps the angle a multiple of 45°.")
+                : tpl::tr("Клик — следующая вершина. Двойной клик или Enter замыкает, Esc — бросить.",
+                          "Click: next vertex. Double-click or Enter closes it, Esc discards.");
         break;
     case Tool::Circle:
         h = tpl::tr("Нажмите в центре и протяните радиус.", "Press at the center and drag the radius.");
@@ -3223,6 +3543,21 @@ void GeometryView::updateHint()
                     "по краю. Направление волны задаёт половина области.",
                     "Drag the aperture anywhere inside the domain, not only along the edge. The "
                     "half of the domain sets the wave direction.");
+        break;
+    case Tool::Sensor:
+        h = tpl::tr("Клик — датчик поля: E, H и вектор Пойнтинга в этой точке. Не ближе %1 шагов сетки к стенкам и краю.",
+                    "Click: a field sensor - E, H and the Poynting vector at that point. At least %1 grid steps from walls and edges.")
+                .arg(int(tpl::kSensorCells));
+        break;
+    case Tool::SensorArc:
+        h = m_arcSweep ? tpl::tr("Ведите мышь — набирается раскрыв дуги. Клик закрывает, Esc — бросить.",
+                                 "Move the mouse to set the arc span. Click closes it, Esc discards.")
+                       : tpl::tr("Нажмите в центре (у антенны) и протяните радиус: это начало дуги датчиков.",
+                                 "Press at the center (at the antenna) and drag the radius: the sensor arc starts there.");
+        break;
+    case Tool::SensorLine:
+        h = tpl::tr("Протяните отрезок: ядро посчитает поток энергии через него. Стрелка — положительное направление.",
+                    "Drag a segment: the kernel computes the energy flow through it. The arrow is the positive direction.");
         break;
     }
     emit hintChanged(h);

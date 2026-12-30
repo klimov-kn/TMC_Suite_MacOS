@@ -7,6 +7,7 @@
 /// @see https://www.tamic.ru/docs/code/tpl-designer.html#model
 #include "project.h"
 #include "lang.h"
+#include "physics.h"
 
 #include "expr.h"
 
@@ -37,8 +38,8 @@ QString unitSuffix(LengthUnit u)
 
 bool isContourMaterial(Material m)
 {
-    // Все три материала ядро рисует периметром; заливка — только у выражения eps.
-    return m == Material::Metal || m == Material::Magnetic || m == Material::Absorber;
+    // Эти материалы заливкой eps не бывают; ABSORBER_IDEAL — слой, на чертеже тоже контуром.
+    return m == Material::Metal || m == Material::Magnetic || isAbsorber(m);
 }
 
 QString materialName(Material m)
@@ -48,6 +49,7 @@ QString materialName(Material m)
     case Material::Magnetic:   return tpl::tr("магнитная стенка", "magnetic wall");
     case Material::Absorber:   return tpl::tr("поглотитель", "absorber");
     case Material::Dielectric: return tpl::tr("диэлектрик", "dielectric");
+    case Material::AbsorberIdeal: return tpl::tr("идеальный поглотитель", "ideal absorber");
     }
     return {};
 }
@@ -318,6 +320,26 @@ int Project::nextFreeId() const
     return id + 1; // номера произвольные, требование только >= 1 и уникальность
 }
 
+int Project::nextSensorId() const
+{
+    int id = kSensorIdBase;
+    for (const Sensor &s : sensors)
+        id = std::max(id, s.id);
+    return id + 1;
+}
+
+QString Project::freshSensorName(Sensor::Kind kind) const
+{
+    const QString base = kind == Sensor::Kind::Arc ? QStringLiteral("arc")
+                         : kind == Sensor::Kind::Line ? QStringLiteral("line") : QStringLiteral("s");
+    for (int n = 1;; ++n) {
+        const QString name = base + QString::number(n);
+        if (std::none_of(sensors.cbegin(), sensors.cend(),
+                         [&name](const Sensor &s) { return s.name.compare(name, Qt::CaseInsensitive) == 0; }))
+            return name;
+    }
+}
+
 int Project::portOrdinal(int id) const
 {
     for (int i = 0; i < ports.size(); ++i) {
@@ -334,7 +356,49 @@ int Project::stepCount() const
     const int v = std::max(1, int(variants.size()));
     const int e = std::max(1, int(exciters.size()));
     const int f = std::max(1, int(freqs.size()));
-    return v * e * f;
+    return v * e * f * std::max(1, int(signalSteps.size()));
+}
+
+void Project::selectSignalStep(int i)
+{
+    if (i < 0 || i >= signalSteps.size() || i == signalStep)
+        return;
+    if (signalStep >= 0 && signalStep < signalSteps.size())
+        for (const Port &q : std::as_const(ports))
+            signalSteps[signalStep].signalOf[q.id] = q.signal;
+    for (Port &q : ports)
+        q.signal = signalSteps.at(i).signalOf.value(q.id, q.signal);
+    signalStep = i;
+}
+
+int Project::signalStepOf(int sensor) const
+{
+    for (int i = 0; i < signalSteps.size(); ++i)
+        if (signalSteps.at(i).sensors.contains(sensor))
+            return i;
+    return -1;
+}
+
+Project Project::atSignalStep(int i) const
+{
+    Project out = *this;
+    if (i < 0 || i >= signalSteps.size())
+        return out;
+    out.selectSignalStep(i);
+    const SignalStep s = out.signalSteps.at(i);
+    out.sensors.clear();
+    for (const Sensor &q : sensors)
+        if (s.sensors.contains(q.id) || signalStepOf(q.id) < 0)
+            out.sensors << q;
+    out.name = s.file;
+    out.output.signalFile = s.file;
+    if (!s.sFile.isEmpty())
+        out.output.sMatrixFile = s.sFile;
+    if (!s.patternFile.isEmpty())
+        out.output.patternFile = s.patternFile;
+    out.signalSteps.clear();
+    out.signalStep = 0;
+    return out;
 }
 
 int Project::chunkCount() const
@@ -612,10 +676,65 @@ bool hasEpsTable(const Shape &s)
            && !s.hasEpsProfile();
 }
 
+QPointF plasmaOrigin(const Shape &s)
+{
+    if (s.kind == ShapeKind::Circle)
+        return s.center;
+    return s.plasma.customOrigin ? s.plasma.origin : QPointF(0.0, 0.0);
+}
+
+bool hasLossTangent(const Shape &s)
+{
+    return s.tanD > 0.0 && s.material == Material::Dielectric && !s.plasma.any() && !s.hasEpsProfile()
+           && !s.isMoving();
+}
+
+void translateShape(Shape *s, const QPointF &delta)
+{
+    // У круга начало отсчёта — его центр, он сдвигается сам.
+    if (s->plasma.hasFormula() && s->kind != ShapeKind::Circle) {
+        s->plasma.origin = plasmaOrigin(*s) + delta;
+        s->plasma.customOrigin = true;
+    }
+    s->xMin += delta.x(); s->xMax += delta.x();
+    s->yMin += delta.y(); s->yMax += delta.y();
+    s->center += delta;
+    for (QPointF &pt : s->points)
+        pt += delta;
+}
+
+/// @brief Заменяет столкновения на N' и σ, равносильные им на частоте `f`.
+/// @param[in,out] pl  плазма фигуры
+/// @param[in]     f   частота шага, ГГц
+static void replaceCollisions(Plasma *pl, double f)
+{
+    if (!pl->collides())
+        return;
+    const auto num = [](double v) { return QString::number(v, 'g', 12); };
+    const QString nFormula = pl->nFormula.trimmed(), sFormula = pl->sFormula.trimmed();
+    if (nFormula.isEmpty()) {
+        const CollisionLoss c = collisionLoss(pl->n, pl->nu, f);
+        pl->n = c.n;
+        if (pl->hasS && !sFormula.isEmpty())
+            pl->sFormula = QStringLiteral("%1+(%2)").arg(num(c.sigma), sFormula);
+        else
+            pl->s = (pl->hasS ? pl->s : 0.0) + c.sigma;
+    } else {
+        // N и σ пропорциональны одной и той же формуле: множители берутся для единичной концентрации.
+        const CollisionLoss c = collisionLoss(1.0, pl->nu, f);
+        const QString sigma = QStringLiteral("%1*(%2)").arg(num(c.sigma), nFormula);
+        pl->nFormula = QStringLiteral("%1*(%2)").arg(num(c.n), nFormula);
+        const QString own = !sFormula.isEmpty() ? QStringLiteral("(%1)").arg(sFormula) : num(pl->s);
+        pl->sFormula = pl->hasS ? own + QLatin1Char('+') + sigma : sigma;
+    }
+    pl->hasS = true;
+    pl->hasNu = false;
+}
+
 bool mediumDependsOnFreq(const Project &p)
 {
     for (const Shape &s : p.shapes) {
-        if (hasEpsTable(s))
+        if (hasEpsTable(s) || hasLossTangent(s) || s.plasma.collides())
             return true;
     }
     for (const Port &q : p.ports) {
@@ -632,6 +751,9 @@ Project projectAtFreq(const Project &p, double f)
         if (hasEpsTable(s))
             s.eps = valueAtFreq(s.epsTable, s.eps, f);
         s.epsTable.clear();
+        s.stepSigma = hasLossTangent(s) ? sigmaForLossTangent(s.tanD, s.eps, f) : 0.0;
+        s.tanD = 0.0;
+        replaceCollisions(&s.plasma, f);
     }
     for (Port &q : out.ports) {
         q.eps = valueAtFreq(q.epsTable, q.eps, f);

@@ -6,18 +6,18 @@
 /// закрывает кодом: добавка eps-1 вместо eps, локальные координаты и анкер, обход и
 /// замыкание полигонов, разбиение прямоугольника на стороны, восьмой параметр входа,
 /// окно пассивного порта, запись чисел без экспоненты, ровно два бэкслеша переноса в
-/// макросе, `#EOF`. Текст строится в Unicode; в CP1251 его переводит вызывающий
-/// (`writeTask`), проверка заранее ищет символы вне CP1251.
+/// макросе, `#EOF`. Текст строится в Unicode; на диск его пишет `writeTask`.
 /// @see https://www.tamic.ru/docs/code/tpl-designer.html#emitter
 #include "emitter.h"
 #include "lang.h"
 
-#include "cp1251.h"
 #include "expr.h"
 #include "physics.h"
+#include "gridaccuracy.h"
 #include "placement.h"
 #include "ramestimate.h"
 #include "sigfile.h"
+#include "signalspectrum.h"
 
 #include <QHash>
 #include <QRegularExpression>
@@ -38,6 +38,7 @@ QString materialKeyword(Material m)
     case Material::Metal:     return QStringLiteral("METAL");
     case Material::Magnetic:  return QStringLiteral("MAGNETIC");
     case Material::Absorber:  return QStringLiteral("ABSORBER");
+    case Material::AbsorberIdeal: return QStringLiteral("ABSORBER_IDEAL");
     case Material::Dielectric: break;
     }
     return {};
@@ -337,6 +338,15 @@ QStringList edgeLines(const Shape &s, int e)
     return out;
 }
 
+/// @brief Faza входа. У плавного импульса гребень несущей стоит на вершине огибающей: сигнал доходит до заданной амплитуды.
+/// @param[in] s  сигнал порта, заданный формулой или файлом
+QString phaseExpression(const Signal &s)
+{
+    if (s.source != SignalSource::Formula || s.shape != SignalShape::Smooth)
+        return formatCompact(s.phase);
+    return QStringLiteral("%1-1.5707963267949+6.28318530717959*f*%2").arg(formatCompact(s.phase), formatCompact(s.center));
+}
+
 /// `eps` — проницаемость среды в сечении входа (\ref portEps): её добавка уходит
 /// восьмым параметром.
 /// @brief Строит строку блока входа `INPUT_X`/`INPUT_Y` с восемью параметрами.
@@ -371,7 +381,7 @@ QString portLine(const Project &prj, const Port &p, double timeMax, double eps)
                        .arg(portKeyword(p), portModeKeyword(p.mode),
                             formatNumber(p.from), formatNumber(p.to),
                             formatCompact(w.tMin), formatCompact(w.tMax),
-                            amp, formatCompact(p.active ? p.signal.phase : 0.0));
+                            amp, p.active ? phaseExpression(p.signal) : formatCompact(0.0));
 
     // Восьмой параметр — среда в сечении входа. В файл идёт ДОБАВКА (eps-1):
     // ядро складывает её с единицей и отвергает файл, если сумма <= 0.
@@ -852,6 +862,16 @@ QVector<EmittedBlock> buildBlocks(const Project &p, bool withComments,
         b.body = shapeLines(s);
         b.anchor = shapeAnchor(s);
         out << b;
+        if (s.stepSigma > 0.0 && s.material == Material::Dielectric) {
+            // tg δ на частоте шага: та же область вторым блоком, проводимостью.
+            EmittedBlock loss;
+            loss.id = ++freeId;
+            loss.comment = note(tpl::tr("   ! %1 — потери: sigma = %2 См/м", "   ! %1 -- losses: sigma = %2 S/m")
+                                    .arg(title, formatCompact(s.stepSigma)));
+            loss.body = geometryLines(s, shapeKeyword(s) + QStringLiteral("_S"), formatNumber(s.stepSigma));
+            loss.anchor = shapeAnchor(s);
+            out << loss;
+        }
     }
 
     for (const Port &q0 : p.ports) {
@@ -1136,6 +1156,30 @@ QStringList stepLines(const Project &p, const StepArgs &a)
                    .arg(a.patternFile, a.freq, formatNumber(p.output.patternTMin),
                         formatNumber(p.output.patternTMax));
     }
+    for (const Sensor &s : p.sensors) {
+        QString line;
+        const auto num = [](double v) { return QLatin1Char(' ') + formatNumber(v) + QLatin1Char(';'); };
+        switch (s.kind) {
+        case Sensor::Kind::Point:
+            line = QStringLiteral(" SENSOR %1;").arg(s.name) + num(s.a.x()) + num(s.a.y());
+            break;
+        case Sensor::Kind::Arc:
+            line = QStringLiteral(" SENSOR_ARC %1;").arg(s.name) + num(s.a.x()) + num(s.a.y()) + num(s.r) + num(s.fiMin)
+                   + num(s.fiMax) + num(s.fiStep);
+            break;
+        case Sensor::Kind::Line:
+            line = QStringLiteral(" SENSOR_LINE %1;").arg(s.name) + num(s.a.x()) + num(s.a.y()) + num(s.b.x()) + num(s.b.y());
+            break;
+        }
+        // Все три величины — это и есть умолчание. У дуги и отрезка величина одна.
+        QStringList show;
+        if (s.showE) show << QStringLiteral("E");
+        if (s.showH) show << QStringLiteral("H");
+        if (s.showS) show << QStringLiteral("S");
+        if (s.kind == Sensor::Kind::Point && !show.isEmpty() && show.size() < 3)
+            line += QLatin1Char(' ') + show.join(QLatin1Char(',')) + QLatin1Char(';');
+        out << line;
+    }
     out << QStringLiteral("#END_OUTPUT")
         << QStringLiteral("#END_STEP");
 
@@ -1396,6 +1440,9 @@ QString ampExpression(const Signal &s)
                               .arg(formatCompact(s.center), formatCompact(s.duration));
         return QStringLiteral("%1*exp(-%2*%3)").arg(formatCompact(s.amplitude), x, x);
     }
+    case SignalShape::Smooth:
+        return QStringLiteral("%1*(0.5-0.5*cos(6.28318530717959*(t-%2)/%3))")
+            .arg(formatCompact(s.amplitude), formatCompact(s.center - s.duration / 2), formatCompact(s.duration));
     case SignalShape::Expression:
         // Как написал человек: выражение уже на языке ядра. Числа с экспонентой ядро не
         // понимает — их переписываем полной записью.
@@ -1427,6 +1474,7 @@ TimeWindow portWindow(const Port &p, double timeMax)
     case SignalShape::Gaussian:
     case SignalShape::Expression:
         return {0.0, timeMax}; // окно широкое — длительность задаёт огибающая
+    case SignalShape::Smooth:
     case SignalShape::Rectangular:
         return {p.signal.center - p.signal.duration / 2.0,
                 p.signal.center + p.signal.duration / 2.0};
@@ -1439,11 +1487,69 @@ bool needsMacro(const Project &p)
     // Угловой свип — тот же свип, только по углу: шаг описывается один раз.
     if (p.sweep.active())
         return true;
+    if (!p.signalSteps.isEmpty())
+        return false;   // у каждого шага свои сигналы: шаги пишутся явно
     // Среда своя на каждой частоте: одного тела на все шаги нет, шаги пишутся явно.
     return p.freqs.size() > 1 && !mediumDependsOnFreq(p);
 }
 
 namespace {
+
+/// @brief Предупреждает, если полоса сигнала выходит за одномодовый диапазон порта H10.
+/// @param[in]     p     задание
+/// @param[in]     port  порт
+/// @param[in]     band  полоса его сигнала
+/// @param[in,out] d     куда дописываются предупреждения
+void checkModes(const Project &p, const Port &port, const Band &band, Diagnostics *d)
+{
+    const QString whose = tpl::tr("порта «%1»", "port '%1'").arg(port.name);
+    QStringList &warn = d->warnings;
+    const double a = port.to - port.from;
+    // Для ЧЕЛОВЕКА числа округляем: «4.996540967 ГГц» в предупреждении — это шум,
+    // который мешает прочитать само предупреждение. Точность нужна файлу, не тексту.
+    const auto nice = [](double v) { return QString::number(v, 'f', 3); };
+    if (band.known && a > 0.0 && port.mode == PortMode::H10) {
+        const double fc10 = cutoffH10(a, portEps(p, port));
+        const double fc20 = cutoffH20(a, portEps(p, port));
+        if (band.hi > fc20) {
+            warn << tpl::tr("полоса сигнала %1 (до %2 ГГц) выше отсечки H20 "
+                            "(%3 ГГц при апертуре %4 мм): выше неё в апертуре живёт "
+                            "не одна мода, и матрица рассеяния, восстановленная по "
+                            "одной, будет неверной. Сузьте полосу или апертуру",
+                            "the signal band of %1 (up to %2 GHz) is above the H20 cutoff (%3 GHz "
+                            "for a %4 mm aperture): above it more than one mode lives in the "
+                            "aperture, and the scattering matrix reconstructed from one mode will "
+                            "be wrong. Narrow the band or the aperture")
+                        .arg(whose, nice(band.hi), nice(fc20), nice(a));
+        }
+        if (band.lo < fc10) {
+            warn << tpl::tr("нижняя часть полосы сигнала %1 (с %2 ГГц) ниже отсечки "
+                            "H10 (%3 ГГц при апертуре %4 мм): на этих частотах волна "
+                            "в такой вход не пойдёт, и точки полосы окажутся пустыми",
+                            "the lower part of the signal band of %1 (from %2 GHz) is below the "
+                            "H10 cutoff (%3 GHz for a %4 mm aperture): at these frequencies the "
+                            "wave will not enter such a port, and those band points will be empty")
+                        .arg(whose, nice(band.lo), nice(fc10), nice(a));
+        }
+    }
+}
+
+/// @brief Проверяет импульс, заданный формулой: у него, как и у файла, есть полоса, а не одна частота.
+///
+/// Узкая полоса (меньше 5 % от FREQ) — плавное включение непрерывного сигнала: такой расчёт одночастотный,
+/// и замечаний об отсечках у него нет.
+void checkFormulaPulse(const Project &p, const Port &port, Diagnostics *d)
+{
+    for (double f : p.freqs) {
+        const Band band = signalBand(port.signal, f, p.timeMax);
+        if (!band.known || band.width() < 0.05 * f)
+            continue;
+        const int before = int(d->warnings.size());
+        checkModes(p, port, band, d);
+        if (d->warnings.size() > before)
+            return; // у остальных частот причина та же
+    }
+}
 
 /// Проверки порта, который берёт падающую волну из файла.
 ///
@@ -1484,24 +1590,27 @@ void checkFileSignal(const Project &p, const Port &port, Diagnostics *d)
                  .arg(port.signal.file, who);
     }
 
-    // Тоны сверх 99 не берёт ни диаграмма направленности ядра, ни постобработка; ядро
-    // отбросило бы их молча. Запись кладёт в #FREQ первые 99 — говорим об этом здесь,
-    // а не оставляем на догадку. Предупреждение: сигнал считается, обработка неполная.
+    // Тонов больше 99: S-матрицу ядро делит на файлы, диаграмму считает для первых 99.
     const int toneCount = int(waveTones(w).size());
     if (toneCount > kMaxFreqs) {
-        warn << tpl::tr("у %1 в сигнале %2, а пакет обрабатывает не больше %3: в "
-                        "строку #FREQ файла .sig уйдут первые %3, остальные %4 "
-                        "останутся в сигнале, но ни в диаграмму, ни в постобработку "
-                        "не попадут",
-                        "the signal of %1 has %2, but the package processes at most %3: the first "
-                        "%3 will go into the #FREQ line of the .sig file, the remaining %4 will "
-                        "stay in the signal but will enter neither the radiation pattern nor "
-                        "post-processing")
-                    .arg(whose,
-                         plural(toneCount, tpl::tr("тон", "tone"), tpl::tr("тона", "tones"),
-                                tpl::tr("тонов", "tones")))
-                    .arg(kMaxFreqs)
-                    .arg(toneCount - kMaxFreqs);
+        const QString tones = plural(toneCount, tpl::tr("тон", "tone"), tpl::tr("тона", "tones"),
+                                     tpl::tr("тонов", "tones"));
+        if (p.output.sMatrix) {
+            const int parts = (toneCount + kMaxFreqs - 1) / kMaxFreqs;
+            const QString file = p.output.sMatrixFile.isEmpty() ? p.name : p.output.sMatrixFile;
+            warn << tpl::tr("у %1 в сигнале %2, а в одном файле .s помещается %3 частот: "
+                            "S-матрица запишется по частям, от «%4_1.s» до «%4_%5.s»",
+                            "the signal of %1 has %2, and one .s file holds %3 frequencies: the "
+                            "S-matrix will be written in parts, from '%4_1.s' to '%4_%5.s'")
+                        .arg(whose, tones).arg(kMaxFreqs).arg(file).arg(parts);
+        }
+        if (p.output.directionalPattern) {
+            warn << tpl::tr("у %1 в сигнале %2, а диаграмму направленности ядро считает не "
+                            "больше чем на %3 частотах — возьмутся первые %3",
+                            "the signal of %1 has %2, but the kernel computes the radiation "
+                            "pattern at no more than %3 frequencies - the first %3 are taken")
+                        .arg(whose, tones).arg(kMaxFreqs);
+        }
     }
 
     if (w.kind == Waveform::Table) {
@@ -1619,36 +1728,7 @@ void checkFileSignal(const Project &p, const Port &port, Diagnostics *d)
                     .arg(whose, formatNumber(plan.dt), formatNumber(plan.kernelDt));
     }
 
-    // --- моды ---
-    const Band band = waveBand(w);
-    const double a = port.to - port.from;
-    // Для ЧЕЛОВЕКА числа округляем: «4.996540967 ГГц» в предупреждении — это шум,
-    // который мешает прочитать само предупреждение. Точность нужна файлу, не тексту.
-    const auto nice = [](double v) { return QString::number(v, 'f', 3); };
-    if (band.known && a > 0.0 && port.mode == PortMode::H10) {
-        const double fc10 = cutoffH10(a, portEps(p, port));
-        const double fc20 = cutoffH20(a, portEps(p, port));
-        if (band.hi > fc20) {
-            warn << tpl::tr("полоса сигнала %1 (до %2 ГГц) выше отсечки H20 "
-                            "(%3 ГГц при апертуре %4 мм): выше неё в апертуре живёт "
-                            "не одна мода, и матрица рассеяния, восстановленная по "
-                            "одной, будет неверной. Сузьте полосу или апертуру",
-                            "the signal band of %1 (up to %2 GHz) is above the H20 cutoff (%3 GHz "
-                            "for a %4 mm aperture): above it more than one mode lives in the "
-                            "aperture, and the scattering matrix reconstructed from one mode will "
-                            "be wrong. Narrow the band or the aperture")
-                        .arg(whose, nice(band.hi), nice(fc20), nice(a));
-        }
-        if (band.lo < fc10) {
-            warn << tpl::tr("нижняя часть полосы сигнала %1 (с %2 ГГц) ниже отсечки "
-                            "H10 (%3 ГГц при апертуре %4 мм): на этих частотах волна "
-                            "в такой вход не пойдёт, и точки полосы окажутся пустыми",
-                            "the lower part of the signal band of %1 (from %2 GHz) is below the "
-                            "H10 cutoff (%3 GHz for a %4 mm aperture): at these frequencies the "
-                            "wave will not enter such a port, and those band points will be empty")
-                        .arg(whose, nice(band.lo), nice(fc10), nice(a));
-        }
-    }
+    checkModes(p, port, waveBand(w), d);
     if (w.kind == Waveform::MultiTone && w.tones < 2) {
         warn << tpl::tr("у %1 в гребёнке задан %2 тон — меньше двух не бывает, "
                         "взято два",
@@ -1752,6 +1832,23 @@ static Diagnostics validateByFreq(const Project &p)
                                list.join(QStringLiteral(", ")));
     };
     for (const Shape &s : p.shapes) {
+        const QString title = s.name.isEmpty() ? tpl::tr("фигура %1", "shape %1").arg(s.id) : s.name;
+        if (hasLossTangent(s)) {
+            if (p.kernel != Kernel::X)
+                d.errors << tpl::tr("«%1»: tg δ считает только ядро X — в ядре H блока проводимости нет",
+                                    "'%1': only the X kernel handles tan δ - the H kernel has no conductivity block")
+                                .arg(title);
+            if (!(s.eps > 0.0) && !hasEpsTable(s))
+                d.warnings << tpl::tr("«%1»: tg δ не действует при eps <= 0", "'%1': tan δ has no effect at eps <= 0").arg(title);
+            if (p.sweep.rotates(s.id))
+                d.errors << tpl::tr("«%1»: фигуру с потерями tg δ повернуть по шагам нечем",
+                                    "'%1': a shape with tan δ losses cannot be rotated over the steps").arg(title);
+        }
+        if (s.plasma.collides() && s.plasma.hasB)
+            d.warnings << tpl::tr("«%1»: столкновения вместе с полем B учитываются приближённо (N' и sigma точны только "
+                                  "без поля)",
+                                  "'%1': collisions together with field B are approximate (N' and sigma are exact only "
+                                  "without the field)").arg(title);
         if (hasEpsTable(s))
             missing(s.epsTable, tpl::tr("«%1»", "'%1'").arg(s.name));
     }
@@ -1781,6 +1878,24 @@ static Diagnostics validateByFreq(const Project &p)
 
 Diagnostics validate(const Project &p)
 {
+    if (!p.signalSteps.isEmpty()) {
+        // Геометрия у шагов общая: одинаковые замечания — один раз.
+        Diagnostics all;
+        for (int i = 0; i < p.signalSteps.size(); ++i) {
+            const Diagnostics d = validate(p.atSignalStep(i));
+            for (const QString &t : d.errors)
+                if (!all.errors.contains(t))
+                    all.errors << t;
+            for (const QString &t : d.warnings)
+                if (!all.warnings.contains(t))
+                    all.warnings << t;
+            for (int k = 0; k < i; ++k)
+                if (p.signalSteps.at(k).file.compare(p.signalSteps.at(i).file, Qt::CaseInsensitive) == 0)
+                    all.errors << tpl::tr("шаги «%1» и «%2» пишут в один файл %3", "steps '%1' and '%2' write to the same file %3")
+                                      .arg(p.signalSteps.at(k).name, p.signalSteps.at(i).name, p.signalSteps.at(i).file);
+        }
+        return all;
+    }
     if (mediumDependsOnFreq(p))
         return validateByFreq(p);
 
@@ -1788,7 +1903,7 @@ Diagnostics validate(const Project &p)
     // память ДН), имена выходных файлов, номера блоков, фигуры (геометрия, плазма,
     // профиль eps), порты (апертура, eps входа, плоскость, окно, сигнал из файла),
     // широкая полоса, конвейер, варианты и возбуждения, угловой свип, размещение
-    // (`checkPlacement`), символы вне CP1251 в описании; в конце — предупреждения.
+    // (`checkPlacement`); в конце — предупреждения.
     Diagnostics d;
     QStringList &e = d.errors;
 
@@ -1801,10 +1916,12 @@ Diagnostics validate(const Project &p)
 
         if (p.kernel == Kernel::H) {
             // Дальше проверять нечего: плазмы в этом расчёте не будет вовсе.
-            e << tpl::tr("плазма («%1») считается только X-модой (ядро tmc_rtx), "
-                         "а выбрано ядро H",
-                         "plasma ('%1') is computed only by the X-mode (kernel tmc_rtx), but "
-                         "kernel H is selected").arg(title);
+            // Ядро выбирают в начале, на странице «Расчёт»; там же его и менять (21.12.2026).
+            e << tpl::tr("плазма («%1») считается только ядром X (X-мода), а выбрано ядро H. "
+                         "Выберите «X-мода с плазмой» в поле «Ядро расчёта» на странице «Расчёт»",
+                         "plasma ('%1') is computed only by kernel X (X-mode), but kernel H is "
+                         "selected. Choose «X-mode with plasma» in the «Kernel» field on the "
+                         "«Calculation» page").arg(title);
             return;
         }
         if (s.isMoving()) {
@@ -1853,6 +1970,11 @@ Diagnostics validate(const Project &p)
                                   "'%1': a quantity from a file is read as a rectangle - the file "
                                   "stores a regular grid, and it will be laid over the bounding "
                                   "box of the shape, not over its outline").arg(title);
+        }
+        if (pl.hasNu && pl.nu > 0.0 && !pl.collides()) {
+            d.warnings << tpl::tr("«%1»: столкновения не учтены — нужна концентрация N числом или формулой, не из файла",
+                                  "'%1': collisions are ignored - the density N must be a number or a formula, not a file")
+                              .arg(title);
         }
         if (pl.hasS && pl.sFormula.trimmed().isEmpty() && pl.s < 0.0) {
             d.warnings << tpl::tr("«%1»: проводимость sigma = %2 См/м — отрицательные "
@@ -1967,7 +2089,7 @@ Diagnostics validate(const Project &p)
         }
 
         // Имя файла. Точку ядро принимает за готовое расширение и своё `.eps` не
-        // дописывает (`AddFileEpsExtention`), а кириллица не переживёт CP1251 в имени.
+        // дописывает (`AddFileEpsExtention`), а имена файлов данных пишутся латиницей (стандарт пакета).
         // Проверяем, только если файл вообще заказан: без имени и проверять нечего.
         const QString file = epsProfileFile(s);
         if (file.contains(QLatin1Char('.'))) {
@@ -2203,6 +2325,23 @@ Diagnostics validate(const Project &p)
     checkName(p.output.patternFile, tpl::tr("диаграмма направленности", "radiation pattern"),
               p.output.directionalPattern);
 
+    // Стандарт пакета: имя файла читается одинаково на любом языке Windows и на других системах.
+    // Предупреждение, а не ошибка: задания с прежними именами остаются рабочими.
+    static const QRegularExpression foreign(QStringLiteral("[^A-Za-z0-9_.-]"));
+    QStringList names{p.name, p.output.signalFile};
+    if (p.output.sMatrix)
+        names << p.output.sMatrixFile;
+    if (p.output.directionalPattern)
+        names << p.output.patternFile;
+    for (const Port &port : p.ports)
+        names << port.signal.file;
+    names = names.filter(foreign);
+    names.removeDuplicates();
+    if (!names.isEmpty())
+        d.warnings << tpl::tr("в именах файлов нужны только латинские буквы, цифры, «_» и «-»: %1",
+                              "file names should have only Latin letters, digits, \"_\" and \"-\": %1")
+                          .arg(names.join(QStringLiteral(", ")));
+
     if (p.ports.isEmpty())
         e << tpl::tr("не задано ни одного порта — возбуждать нечем",
                      "no port is set - nothing to excite");
@@ -2289,6 +2428,45 @@ Diagnostics validate(const Project &p)
                                       "не попадёт",
                                       "'%1' lies entirely outside the computational domain - it "
                                       "will not enter the computation").arg(title);
+        }
+
+        // Слой ABSORBER_IDEAL: ядро принимает только прямоугольник вдоль края области (TmcIdealAbsorber.h).
+        if (s.isContour() && s.material == Material::AbsorberIdeal) {
+            if (s.kind != ShapeKind::Rectangle || !s.hasUniformEdges() || s.isMoving()) {
+                e << tpl::tr("«%1»: идеальный поглотитель — это слой у края области, он бывает только неподвижным "
+                             "прямоугольником со всеми четырьмя сторонами",
+                             "'%1': the ideal absorber is a layer at the domain edge; it can only be a fixed rectangle "
+                             "with all four sides").arg(title);
+            } else if (const int dir = idealDirection(p.box, s, p.delta); dir == 0) {
+                e << tpl::tr("«%1»: идеальный поглотитель должен лежать вдоль одного края области — слой работает "
+                             "вместе с краем за ним. Внутри области ставьте обычный поглотитель",
+                             "'%1': the ideal absorber must lie along one edge of the domain - the layer works together "
+                             "with the edge behind it. Inside the domain use the ordinary absorber").arg(title);
+            } else {
+                const double w = s.xMax - s.xMin, h = s.yMax - s.yMin;
+                const double cells = (dir == 1 ? w : dir == 2 ? h : std::min(w, h)) / p.delta;
+                if (cells < kIdealMin - 0.01)
+                    e << tpl::tr("«%1»: идеальный поглотитель тоньше %2 шагов сетки — ядро его не примет. Задайте %3 мм "
+                                 "(%4 шагов)", "'%1': the ideal absorber is thinner than %2 grid steps - the kernel will not "
+                                 "accept it. Set %3 mm (%4 steps)")
+                             .arg(title).arg(kIdealMin).arg(formatNumber(kIdealGood * p.delta)).arg(kIdealGood);
+                else if (cells < kIdealGood - 0.01)
+                    d.warnings << tpl::tr("«%1»: идеальный поглотитель толщиной %2 шагов отражает волны, скользящие вдоль края; "
+                                          "лучше %3 мм (%4 шагов)", "'%1': an ideal absorber %2 steps thick reflects waves "
+                                          "gliding along the edge; %3 mm (%4 steps) is better")
+                                      .arg(title).arg(int(cells + 0.01)).arg(formatNumber(kIdealGood * p.delta)).arg(kIdealGood);
+                for (const Port &q : p.ports) {
+                    const bool vert = portAlongY(q.side);
+                    const double at = portPlane(q, p.box), lo = vert ? s.xMin : s.yMin, hi = vert ? s.xMax : s.yMax;
+                    const double from = std::max(std::min(q.from, q.to), vert ? s.yMin : s.xMin);
+                    const double to = std::min(std::max(q.from, q.to), vert ? s.yMax : s.xMax);
+                    if (at > lo - 0.5 * p.delta && at < hi + 0.5 * p.delta && to - from > 0.5 * p.delta)
+                        e << tpl::tr("порт «%1» стоит внутри идеального поглотителя «%2» — вход и слой мешают друг другу. "
+                                     "Уберите слой с участка, где стоит порт",
+                                     "port '%1' stands inside the ideal absorber '%2' - the port and the layer disturb each "
+                                     "other. Remove the layer where the port stands").arg(q.name, title);
+                }
+            }
         }
 
         // Толщина магнитной стенки и поглотителя. Тоньше двух узлов ядро не размещает
@@ -2393,7 +2571,7 @@ Diagnostics validate(const Project &p)
                                   .arg(p2.name, formatNumber(2 * p.delta));
             }
         }
-        if (p2.active && p2.signal.shape == SignalShape::Gaussian
+        if (p2.active && (p2.signal.shape == SignalShape::Gaussian || p2.signal.shape == SignalShape::Smooth)
             && p2.signal.source == SignalSource::Formula && p2.signal.duration <= 0.0)
             e << tpl::tr("у порта «%1» нулевая длительность импульса",
                          "port '%1' has a zero pulse duration").arg(p2.name);
@@ -2424,6 +2602,8 @@ Diagnostics validate(const Project &p)
         // порта на месте Amp стоит ноль, и предупреждать о его форме незачем.
         if (portUsesSignalFile(p, p2))
             checkFileSignal(p, p2, &d);
+        else if ((p2.active || p.exciters.contains(p2.id)) && p2.signal.shape != SignalShape::Continuous)
+            checkFormulaPulse(p, p2, &d);
     }
 
     // --- задание в целом: широкая полоса ---
@@ -2455,8 +2635,12 @@ Diagnostics validate(const Project &p)
             // об этом только по кривой матрице.
             const double f = p.freqs.first();
             double want = 0.0;
+            const bool plasma = std::any_of(p.shapes.cbegin(), p.shapes.cend(), [](const Shape &q) { return q.plasma.hasN; });
             for (const Port &p2 : p.ports) {
                 if (!portUsesSignalFile(p, p2))
+                    continue;
+                // Плоская волна без плазмы не имеет дисперсии: её порт согласован на любой частоте.
+                if (p2.mode == PortMode::Plane && !plasma)
                     continue;
                 want = std::max(want, suggestedFreq(p2.signal.wave));
             }
@@ -2485,26 +2669,8 @@ Diagnostics validate(const Project &p)
         // Предупреждения «SMATRIX при сигнале из файла одночастотный» больше нет: с
         // 26.10.2026 ядро считает SMATRIX такого шага по всей полосе сигнала
         // (многочастотная обработка, Б-22), а окно по умолчанию — весь счёт.
-        for (const Shape &s : p.shapes) {
-            if (!s.plasma.any())
-                continue;
-            // X-ядро считает плазменную добавку ОДИН раз, из FREQ
-            // (`PlanarRT_X/TmcRTHRectNode.cpp:1122`): среда заморожена на частоте
-            // согласования, и на остальных частотах полосы её проницаемость не та.
-            // Проверено прогонами: расхождение с эталонным свипом доходит до 0.3 дБ.
-            d.warnings << tpl::tr("в задании есть плазма, а сигнал широкополосный: "
-                                  "X-ядро считает плазменную добавку один раз, из FREQ, "
-                                  "то есть среда «заморожена» на частоте согласования. "
-                                  "В широкой полосе такой расчёт неверен — считайте "
-                                  "поддиапазонами (конвейер заданий) или узкой полосой "
-                                  "вокруг FREQ",
-                                  "the task contains plasma, and the signal is wideband: the X "
-                                  "kernel computes the plasma increment once, from FREQ, i.e. the "
-                                  "medium is \"frozen\" at the matching frequency. Over a wide "
-                                  "band such a computation is wrong - compute in sub-bands (task "
-                                  "pipeline) or in a narrow band around FREQ");
-            break;
-        }
+        // Замечания «среда заморожена на FREQ» тоже нет (28.12.2026): дисперсию плазмы ядро
+        // считает на каждом шаге по времени, ответ от FREQ не зависит.
     }
 
     // --- конвейер заданий ---
@@ -2776,14 +2942,7 @@ Diagnostics validate(const Project &p)
 
     // Размещение фигур, окна съёма и контур ДН — по ответам автора 26.10.2026.
     checkPlacement(p, &d);
-
-    bool lossy = false;
-    toCp1251(p.description, &lossy);
-    if (lossy)
-        e << tpl::tr("в описании есть символы, которых нет в CP1251 "
-                     "(греческие буквы, стрелки): пишите 'eps', '->'",
-                     "the description contains characters that are not in CP1251 (Greek letters, "
-                     "arrows): write 'eps', '->'");
+    checkGridAccuracy(p, &d);
 
     // --- предупреждения: решает пользователь ---
 
@@ -3163,10 +3322,61 @@ MacroFiles emitSweepMacro(const Project &p)
 
 } // namespace
 
+/// Задание, шаги которого отличаются сигналами входов: шапка общая, пояснение у каждого шага своё.
+static QString emitSignalSteps(const Project &p)
+{
+    QString out;
+    for (int i = 0; i < p.signalSteps.size(); ++i) {
+        const Project one = p.atSignalStep(i);
+        const QString text = emitMono(one);
+        const qsizetype step = text.indexOf(QStringLiteral("#STEP")), end = text.indexOf(QStringLiteral("#EOF"));
+        if (out.isEmpty()) {
+            const qsizetype head = text.lastIndexOf(QStringLiteral("! ====="), step);
+            out = text.left(head > 0 ? head : step);
+        }
+        const SignalStep &s = p.signalSteps.at(i);
+        const auto own = std::find_if(p.sensors.cbegin(), p.sensors.cend(), [&s](const Sensor &q) { return s.sensors.value(0, -1) == q.id; });
+        if (own != p.sensors.cend() && own->kind == Sensor::Kind::Point)
+            out += tpl::tr("! ===== Шаг для датчика %1: импульсы складываются в точке %2; %3 мм =====\n",
+                           "! ===== Step for sensor %1: the pulses add up at %2; %3 mm =====\n")
+                       .arg(own->name).arg(own->a.x()).arg(own->a.y());
+        else
+            out += tpl::tr("! ===== Шаг %1: свои сигналы входов =====\n", "! ===== Step %1: its own port signals =====\n").arg(s.name);
+        out += text.mid(step, end - step);
+    }
+    return out + QStringLiteral("#EOF\n");
+}
+
+/// @brief Дописывает в шапку служебную строку с ν и tg δ: в блоках стоят уже пересчитанные N' и σ.
+///
+/// Для ядра это комментарий; редактор по ней возвращает исходные величины (`restoreLoss` в tplreader.cpp).
+/// @param[in] text  готовое задание
+/// @param[in] p     исходный проект, до `projectAtFreq`
+/// @return Задание со строкой `! @TPLD-LOSS nu=блок:значение,...; tand=блок:значение,...`; без потерь — как есть
+static QString withLossMarker(QString text, const Project &p)
+{
+    QStringList nu, tanD;
+    for (const Shape &s : p.shapes) {
+        const auto item = [&s](double v) { return QStringLiteral("%1:%2").arg(s.id).arg(v, 0, 'g', 12); };
+        if (s.plasma.collides())
+            nu << item(s.plasma.nu);
+        if (hasLossTangent(s))
+            tanD << item(s.tanD);
+    }
+    if (!nu.isEmpty() || !tanD.isEmpty())
+        // Шапка — строки «! …» подряд, за ней первая пустая.
+        text.insert(text.indexOf(QLatin1String("\n\n")) + 1,
+                    QStringLiteral("! %1 nu=%2; tand=%3\n")
+                        .arg(QLatin1String(kLossMarker), nu.join(QLatin1Char(',')), tanD.join(QLatin1Char(','))));
+    return text;
+}
+
 QString emitMono(const Project &p)
 {
+    if (!p.signalSteps.isEmpty() && !p.sweep.active())
+        return emitSignalSteps(p);
     if (p.sweep.active())
-        return emitSweepMono(mediumDependsOnFreq(p) ? projectAtFreq(p, p.freqs.value(0)) : p);
+        return withLossMarker(emitSweepMono(mediumDependsOnFreq(p) ? projectAtFreq(p, p.freqs.value(0)) : p), p);
 
     const bool ownMedium = mediumDependsOnFreq(p);
 
@@ -3209,13 +3419,16 @@ QString emitMono(const Project &p)
     }
 
     out += QStringLiteral("#EOF\n"); // без него ядро не примет файл
-    return out;
+    return withLossMarker(out, p);
 }
 
 MacroFiles emitMacro(const Project &p)
 {
-    if (p.sweep.active())
-        return emitSweepMacro(mediumDependsOnFreq(p) ? projectAtFreq(p, p.freqs.value(0)) : p);
+    if (p.sweep.active()) {
+        MacroFiles m = emitSweepMacro(mediumDependsOnFreq(p) ? projectAtFreq(p, p.freqs.value(0)) : p);
+        m.tpl = withLossMarker(m.tpl, p);
+        return m;
+    }
 
     MacroFiles f;
     f.stepHName = p.name + QStringLiteral("_step.h");

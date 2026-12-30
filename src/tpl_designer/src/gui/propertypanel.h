@@ -16,9 +16,11 @@ class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QFormLayout;
+class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class SignalPreview;
 QT_END_NAMESPACE
 
 /// Свойства выделенного объекта прямо в окне, без модального диалога.
@@ -77,7 +79,14 @@ signals:
     /// «соединить», «дублировать» и «удалить» — одного рода команды над выделенным.
     void mergeRequested();
 
+public:
+    /// @brief Подстраивает вид под доступную ширину: в узкой панели подписи стоят над полями, кнопки — по две.
+    /// @param width  ширина места под панель, точки.
+    void fitWidth(int width);
+
 private:
+    /// @brief Ставит кнопки по столько в ряд.
+    void placeButtons(int inRow);
     /// @brief Создаёт все строки формы (видимость решает `updateDerived`) и связывает поля с `pushToProject`.
     void build();
     /// @brief Переносит значения выделенного объекта из проекта в поля.
@@ -108,6 +117,9 @@ private:
     /// @brief Находит выделенный порт в проекте.
     /// @return Указатель на порт в `m_project->ports`; `nullptr` — выделен не порт или проекта нет.
     tpl::Port *port();
+    /// @brief Выделенный датчик.
+    /// @return Датчик проекта; nullptr — выделено другое.
+    tpl::Sensor *sensor();
 
     /// Править проект мастера (не владеет).
     tpl::Project *m_project = nullptr;
@@ -124,6 +136,10 @@ private:
     QLabel *m_kindHint = nullptr;
     /// Форма со строками свойств.
     QFormLayout *m_form = nullptr;
+    /// Кнопки под полями: в ряд или по две.
+    QGridLayout *m_buttons = nullptr;
+    /// Включён узкий вид.
+    bool m_narrow = false;
 
     /// Название фигуры или порта.
     QLineEdit *m_name = nullptr;
@@ -147,6 +163,10 @@ private:
     QLineEdit *m_plasmaNFile = nullptr;
     /// Строка «N из файла» (поле и кнопка «Обзор...»).
     QWidget *m_plasmaNFileRow = nullptr;
+    QPushButton *m_plasmaProfile = nullptr; ///< «Профиль…»: готовая формула N
+    QCheckBox *m_plasmaNu = nullptr;        ///< флажок «Столкновения ν, 1/с»
+    QLineEdit *m_plasmaNuValue = nullptr;   ///< частота столкновений, 1/с
+    QDoubleSpinBox *m_tanD = nullptr;       ///< tg δ диэлектрика (ядро X)
     /// Флажок «Подмагничивание B, Тл».
     QCheckBox *m_plasmaB = nullptr;
     /// Значение B: число или формула.
@@ -218,8 +238,27 @@ private:
     QComboBox *m_portMode = nullptr;
     /// Подсказка: одномодовый диапазон апертуры, ГГц.
     QLabel *m_portCutoff = nullptr;
+    /// Форма сигнала активного порта.
+    SignalPreview *m_portSignal = nullptr;
 
     /// Радиус скругления, мм.
+    /// @name Датчик поля: точка или начало, конец отрезка, дуга, величины и замечания
+    ///@{
+    QDoubleSpinBox *m_sensorX = nullptr;
+    QDoubleSpinBox *m_sensorY = nullptr;
+    QDoubleSpinBox *m_sensorX2 = nullptr;
+    QDoubleSpinBox *m_sensorY2 = nullptr;
+    QDoubleSpinBox *m_sensorR = nullptr;
+    QDoubleSpinBox *m_sensorFrom = nullptr;
+    QDoubleSpinBox *m_sensorTo = nullptr;
+    QDoubleSpinBox *m_sensorStep = nullptr;
+    QCheckBox *m_sensorE = nullptr;
+    QCheckBox *m_sensorH = nullptr;
+    QCheckBox *m_sensorS = nullptr;
+    QWidget *m_sensorShow = nullptr;
+    QLabel *m_sensorHint = nullptr;
+    ///@}
+
     QDoubleSpinBox *m_filletR = nullptr;
     /// Кнопка «Скруглить».
     QPushButton *m_fillet = nullptr;

@@ -5,9 +5,12 @@
 /// Часть модуля «Редактор заданий TPL Designer», слой интерфейса.
 /// @see https://www.tamic.ru/docs/code/tpl-designer.html#gui-wizard
 #include "mainwindow.h"
+#include "numberinput.h"
 
+#include "modedialog.h"
 #include "calculatordialog.h"
 #include "filemaker.h"
+#include "focuswindow.h"
 #include "cp1251.h"
 #include "emitter.h"
 #include "epstabledialog.h"
@@ -22,6 +25,7 @@
 #include "propertypanel.h"
 #include "ramestimate.h"
 #include "runplanpage.h"
+#include "recenttasks.h"
 #include "settings.h"
 #include "sigfile.h"
 #include "settingsdialog.h"
@@ -32,6 +36,12 @@
 #include "usersamples.h"
 #include "dtheme.h"
 #include "tplreader.h"
+#include "kernelrun.h"
+#include "gridaccuracy.h"
+#include "tmccompute.h"
+
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <QActionGroup>
 #include <QButtonGroup>
@@ -44,9 +54,11 @@
 #include <QFileInfo>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QFile>
 #include <QLabel>
 #include <QLineEdit>
 #include <QItemSelectionModel>
@@ -58,6 +70,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
+#include <QSettings>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QScrollBar>
@@ -72,6 +85,7 @@
 #include <algorithm>
 #include <cmath>
 #include "lang.h"
+#include "skin/tmcskin.h"
 
 using namespace tpl;
 
@@ -111,6 +125,7 @@ QString plasmaShort(const Plasma &pl)
 {
     QStringList parts;
     if (pl.hasN) parts << QStringLiteral("N");
+    if (pl.collides()) parts << QStringLiteral("ν");
     if (pl.hasB) parts << QStringLiteral("B");
     if (pl.hasS) parts << QStringLiteral("σ");
     if (pl.hasY) parts << QStringLiteral("Y");
@@ -125,20 +140,20 @@ QString plasmaShort(const Plasma &pl)
 QString plasmaFull(const Plasma &pl)
 {
     QStringList parts;
-    if (pl.hasN) {
-        parts << (pl.nFile.isEmpty()
-                      ? tpl::tr("N = %1 м^-3", "N = %1 m^-3").arg(pl.n)
-                      : tpl::tr("N из файла %1", "N from file %1").arg(pl.nFile));
-    }
-    if (pl.hasB) {
-        parts << (pl.bFile.isEmpty() ? tpl::tr("B = %1 Тл", "B = %1 T").arg(pl.b)
-                                     : tpl::tr("B из файла %1", "B from file %1").arg(pl.bFile));
-    }
-    if (pl.hasS) parts << tpl::tr("σ = %1 См/м", "σ = %1 S/m").arg(pl.s);
-    if (pl.hasY) {
-        parts << (pl.yFile.isEmpty() ? QStringLiteral("Y = %1").arg(pl.y)
-                                     : tpl::tr("Y из файла %1", "Y from file %1").arg(pl.yFile));
-    }
+    // Файл важнее формулы, формула — числа: в том же порядке их пишет эмиттер.
+    const auto add = [&parts](bool has, const QString &name, const QString &file, const QString &formula, double v,
+                              const QString &unit) {
+        if (!has)
+            return;
+        parts << (!file.trimmed().isEmpty() ? tpl::tr("%1 из файла %2.eps", "%1 from file %2.eps").arg(name, file.trimmed())
+                  : !formula.trimmed().isEmpty() ? tpl::tr("%1 формулой", "%1 by formula").arg(name)
+                                                 : QStringLiteral("%1 = %2%3").arg(name).arg(v).arg(unit));
+    };
+    add(pl.hasN, QStringLiteral("N"), pl.nFile, pl.nFormula, pl.n, tpl::tr(" м^-3", " m^-3"));
+    add(pl.collides(), QStringLiteral("ν"), {}, {}, pl.nu, tpl::tr(" 1/с", " 1/s"));
+    add(pl.hasB, QStringLiteral("B"), pl.bFile, pl.bFormula, pl.b, tpl::tr(" Тл", " T"));
+    add(pl.hasS, QStringLiteral("σ"), {}, pl.sFormula, pl.s, tpl::tr(" См/м", " S/m"));
+    add(pl.hasY, QStringLiteral("Y"), pl.yFile, pl.yFormula, pl.y, {});
     return parts.join(QStringLiteral(", "));
 }
 
@@ -150,7 +165,7 @@ QString plasmaFull(const Plasma &pl)
 /// @return Новый счётчик без родителя.
 QDoubleSpinBox *spin(double v, const QString &suffix, double lo = -1e6, double hi = 1e6)
 {
-    auto *s = new QDoubleSpinBox;
+    auto *s = new tmcui::NumberBox;
     s->setRange(lo, hi);
     s->setDecimals(3);
     s->setSuffix(suffix);
@@ -237,6 +252,29 @@ QIcon toolIcon(Tool t)
         p.drawLine(QPointF(14, 7.5), QPointF(18, 11));
         p.drawLine(QPointF(14, 14.5), QPointF(18, 11));
         break;
+    case Tool::Sensor:
+    case Tool::SensorArc:
+    case Tool::SensorLine: {
+        const QColor color = tmcskin::color(0xd28bff);
+        pen.setColor(color);
+        p.setPen(pen);
+        if (t == Tool::Sensor) {
+            p.drawEllipse(QPointF(11, 11), 5.0, 5.0);
+            p.drawLine(QPointF(2.5, 11), QPointF(19.5, 11));
+            p.drawLine(QPointF(11, 2.5), QPointF(11, 19.5));
+        } else if (t == Tool::SensorArc) {
+            p.setBrush(color);
+            for (int a = -60; a <= 60; a += 30)
+                p.drawEllipse(QPointF(2.0 + 15.0 * std::cos(a * M_PI / 180.0), 11.0 - 9.0 * std::sin(a * M_PI / 180.0)), 1.4, 1.4);
+            p.drawEllipse(QPointF(3.5, 11), 0.8, 0.8);
+        } else {
+            p.drawLine(QPointF(7, 3), QPointF(7, 19));
+            p.drawLine(QPointF(7, 11), QPointF(18, 11));
+            p.drawLine(QPointF(18, 11), QPointF(14.5, 8));
+            p.drawLine(QPointF(18, 11), QPointF(14.5, 14));
+        }
+        break;
+    }
     }
     p.end();
     return QIcon(pm);
@@ -280,6 +318,7 @@ MainWindow::MainWindow(QWidget *parent)
                              "frequencies"));
     connect(calc, &QPushButton::clicked, this, [this] {
         CalculatorDialog dlg(this);
+        dlg.setTask(m_project.delta, m_project.freqs);
         dlg.exec();
     });
     left->addWidget(calc);
@@ -454,7 +493,7 @@ QWidget *MainWindow::buildSetupPage()
     auto *chl = new QHBoxLayout;
     chl->setContentsMargins(0, 0, 0, 0);
     m_chunkOn = new QCheckBox(tpl::tr("Разложить по нескольким заданиям", "Split into several tasks"));
-    m_chunkSize = new QSpinBox;
+    m_chunkSize = new tmcui::CountBox;
     m_chunkSize->setRange(1, 99);
     m_chunkSize->setValue(10);
     m_chunkSize->setSuffix(tpl::tr(" частот в задании", " frequencies per task"));
@@ -477,6 +516,7 @@ QWidget *MainWindow::buildSetupPage()
     const auto touch = [this] { pullFromForm(); };
     connect(m_name, &QLineEdit::textChanged, this, touch);
     connect(m_kernel, &QComboBox::currentIndexChanged, this, touch);
+    connect(m_kernel, &QComboBox::activated, this, &MainWindow::onKernelChosen);
     connect(m_unit, &QComboBox::currentIndexChanged, this, touch);
     for (auto *s : {m_xMin, m_xMax, m_yMin, m_yMax, m_delta, m_time,
                     m_freqSingle, m_freqStart, m_freqEnd, m_freqStep})
@@ -527,6 +567,15 @@ QWidget *MainWindow::buildToolPalette()
         {Tool::Port,    "Порт",          "Port",
                         "Протянуть вдоль границы области",
                         "Drag along the domain boundary", "P"},
+        {Tool::Sensor,  "Датчик",        "Sensor",
+                        "Датчик поля: E, H и вектор Пойнтинга в точке",
+                        "Field sensor: E, H and the Poynting vector at a point", "S"},
+        {Tool::SensorArc, "Дуга датчиков", "Sensor arc",
+                        "Сигнал под разными углами: центр, радиус, раскрыв",
+                        "Signal at different angles: center, radius, span", "D"},
+        {Tool::SensorLine, "Датчик-линия", "Line sensor",
+                        "Поток энергии через отрезок: нажать и протянуть",
+                        "Energy flow through a segment: press and drag", "F"},
     };
 
     auto *box = new QWidget;
@@ -569,8 +618,27 @@ QWidget *MainWindow::buildToolPalette()
     }
     m_tools.first()->setChecked(true);
 
-    // Импорт: срез 3D-модели плоскостью — готовая геометрия вместо рисования мышью.
+    // Открытая область: поглотитель у всех свободных краёв одной кнопкой.
     l->addSpacing(6);
+    const QString edgesName = tpl::tr("Поглотитель по краям", "Absorber at the edges");
+    auto *edges = new QPushButton(edgesName);
+    edges->setObjectName(QStringLiteral("edgeAbsorber"));
+    edges->setMinimumHeight(34);
+    edges->setStyleSheet(QStringLiteral("padding-left: 4px; padding-right: 4px;"));
+    edges->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    edges->setToolTip(tpl::tr("Закрыть открытые края области идеальным поглотителем толщиной 8 шагов сетки: волна уходит в "
+        "него без отражения под любым углом. Вход остаётся свободным, стенки проходят сквозь слой",
+        "Close the open edges of the domain with the ideal absorber 8 grid steps thick: a wave goes into it without "
+        "reflection at any angle. The port stays free, the walls go through the layer"));
+    connect(edges, &QPushButton::clicked, this, [this, edgesName] {
+        if (m_view->closeEdges() == 0)
+            QMessageBox::information(this, edgesName,
+                               tpl::tr("Поглотитель у краёв уже стоит, или область меньше 32 шагов сетки.",
+                                       "The absorber is already at the edges, or the domain is smaller than 32 grid steps."));
+    });
+    l->addWidget(edges);
+
+    // Импорт: срез 3D-модели плоскостью — готовая геометрия вместо рисования мышью.
     auto *imp = new QPushButton(tpl::tr("Импорт из 3D…", "Import from 3D…"));
     imp->setObjectName(QStringLiteral("import3d"));
     imp->setMinimumHeight(34);
@@ -584,17 +652,17 @@ QWidget *MainWindow::buildToolPalette()
     connect(imp, &QPushButton::clicked, this, [this] { onImport3D(); });
     l->addWidget(imp);
 
-    l->addSpacing(10);
-    auto *note = new QLabel(tpl::tr("Колесо — зум, средняя кнопка или Alt+ЛКМ — сдвиг.\n"
-        "Ctrl+ЛКМ — выбрать несколько фигур.\n"
-        "Shift держит угол кратным 45°.\n"
-        "Esc — бросить начатое.",
-        "Wheel — zoom, middle button or Alt+LMB — pan.\nCtrl+LMB — select several "
-        "shapes.\nShift keeps the angle a multiple of 45°.\nEsc — drop what was "
-        "started."));
-    note->setProperty("mute", true);
-    note->setWordWrap(true);
-    l->addWidget(note);
+    // Несколько входов и датчик: задержки, при которых импульсы складываются в точке.
+    auto *focus = new QPushButton(tpl::tr("Сложение импульсов…", "Pulse summation…"));
+    focus->setObjectName(QStringLiteral("focusPulses"));
+    focus->setMinimumHeight(34);
+    focus->setStyleSheet(QStringLiteral("padding-left: 4px; padding-right: 4px;"));   // надпись длиннее соседних
+    focus->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    focus->setToolTip(tpl::tr("Рассчитать задержки активных входов, при которых их импульсы приходят в датчик одновременно и в фазе",
+                              "Find the delays of the active ports for their pulses to reach the sensor together and in phase"));
+    connect(focus, &QPushButton::clicked, this, &MainWindow::onFocus);
+    l->addWidget(focus);
+
     l->addStretch();
     return box;
 }
@@ -670,6 +738,21 @@ QWidget *MainWindow::buildGeometryPage()
     bar->addAction(tpl::tr("Дублировать", "Duplicate"), this, [this] { m_view->duplicateSelected(); })
         ->setShortcut(QKeySequence(QStringLiteral("Ctrl+D")));
     bar->addAction(tpl::tr("Удалить", "Delete"), this, [this] { m_view->deleteSelected(); });
+
+    // Полный экран: чертёж, кнопки над ним, инструменты и свойства; кнопка — в правом углу, она же возвращает.
+    auto *gap = new QWidget;
+    gap->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    gap->setStyleSheet(QStringLiteral("background: transparent;"));
+    bar->setIconSize(QSize(16, 16));    // высота панели — как без значка
+    bar->addWidget(gap);
+    m_fullAct = bar->addAction(fullScreenIcon(), tpl::tr("Во весь экран", "Full screen"));
+    m_fullAct->setObjectName(QStringLiteral("fullScreenAction"));
+    m_fullAct->setCheckable(true);
+    m_fullAct->setShortcut(QKeySequence(Qt::Key_F11));
+    m_fullAct->setToolTip(tpl::tr("Чертёж во весь экран; выход — F11 или Esc", "The drawing in full screen; leave with F11 or Esc"));
+    if (auto *b = qobject_cast<QToolButton *>(bar->widgetForAction(m_fullAct)))
+        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    connect(m_fullAct, &QAction::triggered, this, &MainWindow::setDrawingFullScreen);
     l->addWidget(bar);
 
     auto *body = new QHBoxLayout;
@@ -678,12 +761,34 @@ QWidget *MainWindow::buildGeometryPage()
 
     auto *split = new QSplitter(Qt::Horizontal);
     split->setChildrenCollapsible(false);
-    split->setHandleWidth(6);
+    split->setHandleWidth(8);
+    split->setObjectName(QStringLiteral("geometrySplitter"));
 
     auto *canvasBox = new QWidget;
     auto *cl = new QVBoxLayout(canvasBox);
     cl->setContentsMargins(0, 0, 0, 0);
     cl->setSpacing(6);
+    // Задание, шаги которого отличаются сигналами входов: какой шаг сейчас на экране.
+    m_stepsBar = new QWidget;
+    auto *stepsRow = new QHBoxLayout(m_stepsBar);
+    stepsRow->setContentsMargins(0, 0, 0, 0);
+    stepsRow->addWidget(new QLabel(tpl::tr("Шаг задания:", "Task step:")));
+    m_steps = new QComboBox;
+    m_steps->setObjectName(QStringLiteral("signalSteps"));
+    m_steps->setToolTip(tpl::tr("Геометрия у шагов общая, а сигналы входов свои. Показаны и правятся сигналы выбранного шага.",
+                                "The steps share the geometry but have their own port signals. The signals of the chosen step are shown and edited."));
+    stepsRow->addWidget(m_steps, 1);
+    m_stepsBar->hide();
+    cl->addWidget(m_stepsBar);
+    connect(m_steps, &QComboBox::activated, this, [this](int i) {
+        if (i == m_project.signalStep)
+            return;
+        snapshot();
+        m_project.selectSignalStep(i);
+        m_view->setProject(&m_project);
+        m_panel->setProject(&m_project);
+        refreshAll();
+    });
     cl->addWidget(m_view, 1);
 
     auto *status = new QWidget;
@@ -691,30 +796,33 @@ QWidget *MainWindow::buildGeometryPage()
     // а ширина у неё разная — панель справа то шире, то уже. 56 px хватало ровно на
     // три, и последняя строка обрезалась краем.
     status->setFixedHeight(68);
-    auto *sl = new QHBoxLayout(status);
+    auto *sl = new QGridLayout(status);
     sl->setContentsMargins(0, 0, 0, 0);
+    sl->setSpacing(0);
     m_hint = new QLabel;
     m_hint->setProperty("mute", true);
     m_hint->setWordWrap(true);
     // Ignored по горизонтали: подсказка подстраивается под доступную ширину и
     // никогда не расталкивает соседей своим текстом.
-    m_hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    m_hint->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    m_hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    m_hint->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     m_cursor = new QLabel;
     m_cursor->setProperty("dim", true);
     m_cursor->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     // Ширина фиксированная: иначе подпись координат растёт под курсором и
     // расталкивает соседние панели.
     m_cursor->setFixedWidth(210);
-    sl->addWidget(m_hint, 1);
-    sl->addWidget(m_cursor);
+    // Координаты — под подсказкой: рядом с ними в узком чертеже ей не оставалось места.
+    sl->addWidget(m_hint, 0, 0);
+    sl->addWidget(m_cursor, 1, 0, Qt::AlignRight);
+    sl->setRowStretch(0, 1);
     cl->addWidget(status);
-    canvasBox->setMinimumWidth(320);
+    canvasBox->setMinimumWidth(260);
     split->addWidget(canvasBox);
 
     auto *rightBox = new QWidget;
     auto *rl = new QVBoxLayout(rightBox);
-    rl->setContentsMargins(0, 0, 0, 0);
+    rl->setContentsMargins(10, 0, 0, 0);    // подписи не прижаты к разделителю холста
     rl->setSpacing(6);
 
     auto *lt = new QLabel(tpl::tr("Объекты задания", "Task objects"));
@@ -743,31 +851,43 @@ QWidget *MainWindow::buildGeometryPage()
     connect(delInList, &QShortcut::activated, this, [this] { m_view->deleteSelected(); });
 
     m_panel = new PropertyPanel;
-    auto *panelScroll = new QScrollArea;
+    // Панель узнаёт ширину места, а не свою: своя не бывает меньше того, что просят поля.
+    struct Scroll : QScrollArea {
+        PropertyPanel *panel = nullptr;
+        void resizeEvent(QResizeEvent *e) override
+        {
+            QScrollArea::resizeEvent(e);
+            panel->fitWidth(viewport()->width());
+        }
+    };
+    auto *panelScroll = new Scroll;
+    panelScroll->panel = m_panel;
     panelScroll->setWidgetResizable(true);
     panelScroll->setFrameShape(QFrame::NoFrame);
     panelScroll->setWidget(m_panel);
-    panelScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     rl->addWidget(panelScroll, 1);
 
     // ⚠️ Ширину правой панели считаем от того, что она РЕАЛЬНО просит при текущем
     // шрифте, а не магическим числом (было 300…460 и 340 в setSizes).
     //
     // Числа подбирались под Segoe UI, и на macOS, где системный шрифт заметно шире,
-    // ряд кнопок «Все свойства… | Дублировать | Удалить» в 340 px не влезал: у
-    // прокрутки выключен горизонтальный ползунок, поэтому кнопка «Удалить» просто
-    // обрезалась краем окна. Спросить у панели её собственный sizeHint — и ширина
+    // ряд кнопок «Все свойства… | Дублировать | Удалить» в 340 px не влезал. Спросить у панели её собственный sizeHint — и ширина
     // окажется верной на любом шрифте любой системы.
     const int wantRight = std::max(300, m_panel->sizeHint().width()
                                             + panelScroll->verticalScrollBar()->sizeHint().width()
-                                            + 8);
-    rightBox->setMinimumWidth(wantRight);
-    rightBox->setMaximumWidth(std::max(460, wantRight + 40));
+                                            + 18);
+    // Это только начальная ширина: разделитель ходит свободно, пока чертежу и панели хватает места,
+    // узкая панель ставит подписи над полями. Выбранная ширина запоминается.
+    constexpr int leastRight = 340;
+    rightBox->setMinimumWidth(leastRight);
     split->addWidget(rightBox);
+    const QString widthKey = QStringLiteral("view/propertyPanelWidth");
+    const int startRight = std::max(leastRight, QSettings().value(widthKey, wantRight).toInt());
+    connect(split, &QSplitter::splitterMoved, this, [split, widthKey] { QSettings().setValue(widthKey, split->sizes().value(1)); });
 
     split->setStretchFactor(0, 1);
     split->setStretchFactor(1, 0);
-    split->setSizes({900, wantRight});
+    split->setSizes({900, startRight});
     body->addWidget(split, 1);
     l->addLayout(body, 1);
 
@@ -825,6 +945,8 @@ QWidget *MainWindow::buildGeometryPage()
                                       [only](const Port &p) { return p.id == only; });
         if (port)
             m_view->setSelection({Selection::PortBody, only, -1});
+        else if (only > kSensorIdBase)
+            m_view->setSelection({Selection::SensorBody, only, -1});
         else
             m_view->setSelectedIds(selectedShapeIds());
         m_syncingSelection = false;
@@ -1049,6 +1171,11 @@ QWidget *MainWindow::buildSummaryPage()
     m_memStatus->setWordWrap(true);
     m_memStatus->setTextFormat(Qt::PlainText);
     ll->addWidget(m_memStatus);
+    m_gpuStatus = new QLabel;
+    m_gpuStatus->setObjectName(QStringLiteral("gpuMemoryStatus"));
+    m_gpuStatus->setWordWrap(true);
+    m_gpuStatus->setTextFormat(Qt::PlainText);
+    ll->addWidget(m_gpuStatus);
     // Занятая память меняется, пока человек смотрит на страницу: открыл браузер —
     // свободного стало меньше. Опрашиваем раз в три секунды, и только когда страница
     // на экране: прятанной диаграмме обновляться незачем.
@@ -1089,20 +1216,48 @@ QWidget *MainWindow::buildSummaryPage()
     connect(m_generate, &QPushButton::clicked, this, &MainWindow::onGenerate);
 
     // Своё задание — в «Мои образцы»: кафедра пополняет библиотеку своими ЛР.
-    auto *asSample = new QPushButton(tpl::tr("Сохранить как образец…", "Save as sample…"));
+    auto *asSample = new QPushButton(tpl::tr("Сохранить как шаблон…", "Save as template…"));
     asSample->setObjectName(QStringLiteral("saveAsSample"));
     asSample->setMinimumHeight(38);
-    asSample->setToolTip(tpl::tr("Положить задание в библиотеку образцов, раздел "
-                                 "«Мои образцы»: потом его можно взять оттуда, как "
-                                 "встроенный образец",
-                                 "Put the task into the sample library, section «My samples»: later it can be "
-                                 "taken from there like a built-in sample"));
+    asSample->setToolTip(tpl::tr("Положить задание в библиотеку шаблонов, раздел "
+                                 "«Мои шаблоны»: потом его можно взять оттуда, как "
+                                 "встроенный шаблон",
+                                 "Put the task into the template library, section «My templates»: later it can be "
+                                 "taken from there like a built-in template"));
     connect(asSample, &QPushButton::clicked, this, &MainWindow::onSaveAsSample);
+
+    // Сохранить и сразу считать (21.12.2026). Ядро — из поля «Ядро расчёта»; запущен из
+    // ядра того же вида — считает оно, иначе запускается новое (kernelrun.h).
+    m_runKernel = new QPushButton(tpl::tr("Рассчитать в ядре", "Calculate in the kernel"));
+    m_runKernel->setObjectName(QStringLiteral("btnRunKernel"));
+    m_runKernel->setProperty("accent", true);
+    m_runKernel->setMinimumHeight(38);
+    m_runKernel->setToolTip(
+        kernelrun::hasCaller()
+            ? tpl::tr("Сохранить задание и передать его ядру %1, из которого открыт TPL Designer: "
+                      "расчёт начнётся в его окне. Задание для другого ядра считает новое ядро.",
+                      "Save the task and pass it to the %1 kernel TPL Designer was opened from: the "
+                      "calculation starts in its window. A task for the other kernel is calculated by a new kernel.")
+                  .arg(kernelrun::callerKernel() == Kernel::X ? QStringLiteral("X") : QStringLiteral("H"))
+            : tpl::tr("Сохранить задание и запустить ядро расчёта (H или X — по полю «Ядро расчёта»): "
+                      "оно откроет задание и сразу начнёт считать.",
+                      "Save the task and start the solver kernel (H or X, by the «Kernel» field): it "
+                      "opens the task and starts calculating at once."));
+    connect(m_runKernel, &QPushButton::clicked, this, &MainWindow::onRunKernel);
 
     auto *actions = new QHBoxLayout;
     actions->addWidget(asSample);
     actions->addWidget(m_generate, 1);
+    actions->addWidget(m_runKernel, 1);
     l->addLayout(actions);
+
+    m_runNote = new QLabel;
+    m_runNote->setObjectName(QStringLiteral("runNote"));
+    m_runNote->setProperty("dim", true);
+    m_runNote->setWordWrap(true);
+    m_runNote->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_runNote->hide();
+    l->addWidget(m_runNote);
     return page;
 }
 
@@ -1132,6 +1287,7 @@ void MainWindow::setProject(const Project &p)
     m_plan->setProject(&m_project);
     refreshAll();
     m_view->zoomToFit();
+    markSaved();
 }
 
 void MainWindow::resetProject()
@@ -1140,10 +1296,17 @@ void MainWindow::resetProject()
     // фигуры, ни варианта расчёта, ни имени прошлого файла. Раньше «Создать»
     // возвращало в уже открытое задание, и пользователь начинал новую работу
     // поверх старой, не заметив этого.
-    setProject(Project{});
+    // Из ядра X новое задание начинается с ядра X: его открыли, чтобы считать в нём.
+    Project fresh;
+    if (kernelrun::hasCaller())
+        fresh.kernel = kernelrun::callerKernel();
+    setProject(fresh);
+    setRunNote(QString());
     m_sourceDir.clear();
     m_sourceName.clear();
+    m_ownFile = false;
     m_companions.clear();
+    markSaved();
 
     // Начинаем с первого раздела: продолжать с той страницы, где закончили
     // прошлое задание, бессмысленно.
@@ -1158,6 +1321,7 @@ void MainWindow::openSample(const Project &p, const QMap<QString, QByteArray> &c
     resetProject();
     setProject(p);
     m_companions = companions;
+    markSaved();
 }
 
 void MainWindow::onSaveAsSample()
@@ -1165,16 +1329,16 @@ void MainWindow::onSaveAsSample()
     pullFromForm();
     const Diagnostics d = validate(m_project);
     if (!d.ok()) {
-        IssueDialog::report(this, tpl::tr("Нельзя сохранить образец", "Cannot save the sample"),
-                          tpl::tr("В образцы кладутся только задания, которые ядро примет. "
+        IssueDialog::report(this, tpl::tr("Нельзя сохранить шаблон", "Cannot save the template"),
+                          tpl::tr("В шаблоны кладутся только задания, которые ядро примет. "
                                   "Сначала исправьте:",
-                                  "Only tasks the kernel will accept go into samples. Fix these first:"),
+                                  "Only tasks the kernel will accept go into templates. Fix these first:"),
                           d.errors, {});
         return;
     }
 
     QDialog dlg(this);
-    dlg.setWindowTitle(tpl::tr("Сохранить как образец", "Save as sample"));
+    dlg.setWindowTitle(tpl::tr("Сохранить как шаблон", "Save as template"));
     auto *form = new QFormLayout(&dlg);
     auto *title = new QLineEdit;
     const QString firstLine = m_project.description.section(QLatin1Char('\n'), 0, 0).trimmed();
@@ -1202,14 +1366,16 @@ void MainWindow::onSaveAsSample()
     const WriteResult r = samples::saveUserSample(title->text(), summary->toPlainText(), m_project,
                                                   m_companions, &dir);
     if (!r.ok) {
-        QMessageBox::critical(this, tpl::tr("Не удалось сохранить образец", "Could not save the sample"), r.error);
+        QMessageBox::critical(this, tpl::tr("Не удалось сохранить шаблон", "Could not save the template"), r.error);
         return;
     }
-    QMessageBox::information(this, tpl::tr("Образец сохранён", "Sample saved"),
-                             tpl::tr("Задание лежит в «Моих образцах»:\n\n%1\n\nЕго видно "
-                                     "в библиотеке образцов, раздел «Мои образцы».",
-                                     "The task is in «My samples»:\n\n%1\n\nIt is visible in the sample library, "
-                                     "section «My samples».")
+    recenttasks::add(QDir(dir).filePath(r.written.value(0)));
+    markSaved();
+    QMessageBox::information(this, tpl::tr("Шаблон сохранён", "Template saved"),
+                             tpl::tr("Задание лежит в «Моих шаблонах»:\n\n%1\n\nЕго видно "
+                                     "в библиотеке шаблонов, раздел «Мои шаблоны».",
+                                     "The task is in «My templates»:\n\n%1\n\nIt is visible in the template library, "
+                                     "section «My templates».")
                                  .arg(dir));
 }
 
@@ -1260,6 +1426,7 @@ bool MainWindow::loadFromFile(const QString &path)
     setProject(r.project);
     m_sourceDir = QFileInfo(path).absolutePath();
     m_sourceName = QFileInfo(path).completeBaseName();
+    m_ownFile = false;
 
     // Готовые распределения eps (блок FILE) ядро ищет в папке задания. Подхватываем
     // их сразу: сохранив задание в другую папку, пользователь иначе получил бы файл,
@@ -1273,6 +1440,8 @@ bool MainWindow::loadFromFile(const QString &path)
         if (f.open(QIODevice::ReadOnly))
             m_companions.insert(name, f.readAll());
     }
+    markSaved();
+    recenttasks::add(path);
 
     // Что прочитано — говорим числами, а не «файл открыт». Пользователь должен
     // сверить это с тем, что он ожидал увидеть, до того как начнёт править.
@@ -1283,8 +1452,18 @@ bool MainWindow::loadFromFile(const QString &path)
                .arg(m_project.freqs.size());
     msg += m_project.kernel == Kernel::X ? tpl::tr("  ядро: X-мода\n", "  kernel: X-mode\n")
                                          : tpl::tr("  ядро: H-мода\n", "  kernel: H-mode\n");
+    if (!m_project.sensors.isEmpty())
+        msg += tpl::tr("  датчиков поля: %1\n", "  field sensors: %1\n").arg(m_project.sensors.size());
+    if (!m_project.signalSteps.isEmpty()) {
+        QStringList names;
+        for (const SignalStep &s : std::as_const(m_project.signalSteps))
+            names << s.name;
+        msg += tpl::tr("  шагов со своими сигналами входов: %1 (%2)\n", "  steps with their own port signals: %1 (%2)\n")
+                   .arg(names.size()).arg(names.join(QStringLiteral(", ")));
+    }
     if (mediumDependsOnFreq(m_project))
-        msg += tpl::tr("  среда: eps своя на каждой частоте\n", "  medium: its own eps at each frequency\n");
+        msg += tpl::tr("  среда зависит от частоты (eps, tg δ или столкновения)\n",
+                       "  the medium depends on frequency (eps, tan δ or collisions)\n");
     if (!m_project.variants.isEmpty())
         msg += tpl::tr("  вариантов геометрии: %1\n", "  geometry variants: %1\n").arg(m_project.variants.size());
     if (r.wasMacro) {
@@ -1328,6 +1507,7 @@ void MainWindow::pushToForm()
     m_loading = true;
     m_name->setText(m_project.name);
     m_kernel->setCurrentIndex(m_kernel->findData(int(m_project.kernel)));
+    m_drawnFor = m_project.kernel;
     m_unit->setCurrentIndex(m_unit->findData(int(m_project.unit)));
     m_xMin->setValue(m_project.box.xMin);
     m_xMax->setValue(m_project.box.xMax);
@@ -1537,6 +1717,16 @@ void MainWindow::followTimeWindow(double tOld, const OutputSettings &old)
 
 void MainWindow::refreshAll()
 {
+    {
+        const QSignalBlocker block(m_steps);
+        m_steps->clear();
+        for (int i = 0; i < m_project.signalSteps.size(); ++i)
+            m_steps->addItem(tpl::tr("%1 из %2: %3", "%1 of %2: %3").arg(i + 1).arg(m_project.signalSteps.size()).arg(m_project.signalSteps.at(i).name));
+        m_steps->setCurrentIndex(m_project.signalStep);
+        m_stepsBar->setVisible(!m_project.signalSteps.isEmpty());
+    }
+    if (m_focus)
+        m_focus->setProject(m_project, m_sourceDir);
     // Многочастотный ли режим, зависит от входов: после правки порта доступность окна
     // SMATRIX надо пересчитать и здесь, а не только при правке полей вывода.
     updateEnabledStates();
@@ -1632,10 +1822,10 @@ void MainWindow::refreshAll()
                          m_project.output.patternFile, tpl::formatBytes(ram.total()),
                          tpl::formatBytes(ram.gridBytes), tpl::formatBytes(ram.patternBytes));
             if (ram.patternToneRequest > tpl::kMaxFreqs) {
-                t += tpl::tr(" Тонов в сигнале %1, а пакет берёт не больше %2: "
-                             "диаграммы будут по первым %2, остальные отброшены.",
-                             " The signal has %1 tones, but the package takes no more than %2: patterns "
-                             "will be for the first %2, the rest are dropped.")
+                t += tpl::tr(" Тонов в сигнале %1, а диаграмм ядро считает не больше %2: "
+                             "они будут для первых %2.",
+                             " The signal has %1 tones, but the kernel computes no more than %2 patterns: "
+                             "they will be for the first %2.")
                          .arg(ram.patternToneRequest).arg(tpl::kMaxFreqs);
             }
         } else {
@@ -1653,7 +1843,7 @@ void MainWindow::refreshAll()
         m_patternInfo->setText(t);
         m_patternInfo->setStyleSheet(QStringLiteral("color:%1;").arg(
             (heavy || ram.patternToneRequest > tpl::kMaxFreqs) ? dtheme::warn().name()
-                                                                : QStringLiteral("#6c7d97")));
+                                                                : dtheme::textMute().name()));
     } else {
         m_patternInfo->clear();
     }
@@ -1718,6 +1908,13 @@ void MainWindow::refreshLegend()
             m_legend);
         it->setData(Qt::UserRole, p.id);
         it->setForeground(p.active ? dtheme::ok() : dtheme::danger());
+    }
+    for (const Sensor &s : m_project.sensors) {
+        const QString what = s.kind == Sensor::Kind::Arc ? tpl::tr("дуга датчиков", "sensor arc")
+                             : s.kind == Sensor::Kind::Line ? tpl::tr("датчик-линия", "line sensor") : tpl::tr("датчик", "sensor");
+        auto *it = new QListWidgetItem(QStringLiteral("%1 — %2").arg(s.name, what), m_legend);
+        it->setData(Qt::UserRole, s.id);
+        it->setForeground(tmcskin::color(0xd28bff));
     }
     // Строки созданы заново — подсветку и доступность кнопок восстанавливаем по
     // выделению ХОЛСТА: оно правку проекта пережило, а выделение списка нет.
@@ -1807,7 +2004,7 @@ void MainWindow::updateDiagnostics()
     // Повторы схлопываем: полсотни одинаковых строк не сообщают больше, чем одна,
     // зато прячут за собой всё остальное.
     for (const QString &e : collapseIssues(d.errors)) {
-        auto *it = new QListWidgetItem(tpl::tr("Ошибка: ", "Error:") + e, m_diag);
+        auto *it = new QListWidgetItem(tpl::tr("Ошибка: ", "Error: ") + e, m_diag);
         it->setForeground(dtheme::danger());
     }
     for (const QString &w : collapseIssues(d.warnings)) {
@@ -1820,6 +2017,27 @@ void MainWindow::updateDiagnostics()
     }
     if (m_generate)
         m_generate->setEnabled(d.ok());
+
+    // Полный экран: панель замечаний скрыта, новое замечание всплывает и гаснет.
+    const QStringList errors = collapseIssues(d.errors), warnings = collapseIssues(d.warnings);
+    if (m_full && m_full->active()) {
+        const bool bad = std::any_of(errors.begin(), errors.end(), [this](const QString &e) { return !m_seenIssues.contains(e); });
+        QStringList fresh;
+        for (const QString &e : bad ? errors : warnings)
+            if (!m_seenIssues.contains(e))
+                fresh << e;
+        if (!fresh.isEmpty()) {
+            const int rest = int(fresh.size()) - 3;
+            fresh = fresh.mid(0, 3);
+            if (rest > 0)
+                fresh << tpl::tr("… и ещё %1", "... and %1 more").arg(rest);
+            showToast(window(), (bad ? tpl::tr("Ошибка: ", "Error: ") : tpl::tr("Внимание: ", "Warning: ")) + fresh.join(QLatin1Char('\n')),
+                      bad ? dtheme::danger() : dtheme::warn(), 6000);
+        } else if (errors.isEmpty()) {
+            showToast(window(), QString(), QColor(), 0);    // исправлено — сообщение больше не нужно
+        }
+    }
+    m_seenIssues = errors + warnings;
 }
 
 void MainWindow::updateMemoryChart()
@@ -1876,6 +2094,91 @@ void MainWindow::updateMemoryChart()
         text += tpl::tr(" Больше 2 ГБ — только 64-разрядным ядром.", " More than 2 GB — only with a 64-bit kernel.");
     m_memStatus->setText(text);
     m_memStatus->setStyleSheet(QStringLiteral("color:%1;").arg(color.name()));
+    updateGpuStatus(ram);
+}
+
+void MainWindow::updateGpuStatus(const tpl::RamEstimate &ram)
+{
+    if (!m_gpuStatus)
+        return;
+    // Перечень карт — один раз и в фоне: первый вызов OpenCL держит драйвер до долей
+    // секунды, а страница «Проверка» перерисовывается при каждой правке.
+    if (!m_gpuQueried) {
+        m_gpuQueried = true;
+        auto *watch = new QFutureWatcher<tmccompute::Inventory>(this);
+        connect(watch, &QFutureWatcher<tmccompute::Inventory>::finished, this, [this, watch] {
+            const tmccompute::Inventory inv = watch->result();
+            watch->deleteLater();
+            const tmccompute::Settings set = tmccompute::loadSettings();
+            m_gpuReady = true;
+            m_gpuUsable = inv.state == tmccompute::OclState::Ok;
+            m_gpuOn = set.useGpu && set.checkOk;
+            const int want = set.deviceSaved ? set.device : 0;
+            for (const tmccompute::DeviceInfo &dv : inv.devices) {
+                if (dv.fp64 && (dv.gpuIndex == want || m_gpuName.isEmpty())) {
+                    m_gpuName = dv.name;
+                    m_gpuMem = double(dv.globalMemBytes);
+                    m_gpuMaxAlloc = double(dv.maxAllocBytes);
+                    if (dv.gpuIndex == want)
+                        break;
+                }
+            }
+            updateMemoryChart();
+        });
+        watch->setFuture(QtConcurrent::run([] { return tmccompute::enumerateDevices(); }));
+    }
+    if (ram.gpuBytes <= 0.0) {
+        m_gpuStatus->clear();
+        return;
+    }
+    QString text;
+    QColor color = dtheme::textMute();
+    if (!m_gpuReady) {
+        text = tpl::tr("Видеокарта: ищем карты OpenCL…", "Graphics card: looking for OpenCL cards…");
+    } else if (!m_gpuUsable || m_gpuName.isEmpty()) {
+        text = tpl::tr("Видеокарты с двойной точностью на этом компьютере нет — ядро считает "
+                       "на процессоре. На видеокарте заданию понадобилось бы около %1.",
+                       "There is no graphics card with double precision on this computer - the "
+                       "kernel computes on the processor. On a graphics card the task would need "
+                       "about %1.")
+                   .arg(tpl::formatBytes(ram.gpuBytes));
+    } else {
+        const bool fits = tpl::gpuFits(ram, m_gpuMem, m_gpuMaxAlloc);
+        if (!fits) {
+            const bool buffer = ram.gpuBufferBytes > m_gpuMaxAlloc;
+            text = tpl::tr("Видеокарта %1: задание не поместится — нужно около %2 из %3%4. Ядро "
+                           "само посчитает его на процессоре.",
+                           "Graphics card %1: the task will not fit - it needs about %2 of %3%4. "
+                           "The kernel will compute it on the processor itself.")
+                       .arg(m_gpuName, tpl::formatBytes(ram.gpuBytes), tpl::formatBytes(m_gpuMem),
+                            buffer ? tpl::tr(" (одна величина сетки — %1, а карта выдаёт буфер "
+                                             "не больше %2)",
+                                             " (one grid quantity takes %1, while the card gives "
+                                             "a buffer of at most %2)")
+                                         .arg(tpl::formatBytes(ram.gpuBufferBytes),
+                                              tpl::formatBytes(m_gpuMaxAlloc))
+                                   : QString());
+            color = dtheme::warn();
+        } else if (ram.nodes < ram.gpuMinNodes) {
+            text = tpl::tr("Видеокарта %1: поместится (около %2 из %3), но сетка мала — %4 узлов "
+                           "при пороге %5: ядро и с картой посчитает на процессоре, так быстрее.",
+                           "Graphics card %1: fits (about %2 of %3), but the grid is small - %4 "
+                           "nodes below the threshold %5: the kernel will compute on the "
+                           "processor even with the card, it is faster.")
+                       .arg(m_gpuName, tpl::formatBytes(ram.gpuBytes), tpl::formatBytes(m_gpuMem))
+                       .arg(QString::number(ram.nodes, 'f', 0), QString::number(ram.gpuMinNodes, 'f', 0));
+        } else {
+            text = tpl::tr("Видеокарта %1: поместится — нужно около %2 из %3.",
+                           "Graphics card %1: fits - it needs about %2 of %3.")
+                       .arg(m_gpuName, tpl::formatBytes(ram.gpuBytes), tpl::formatBytes(m_gpuMem));
+        }
+        if (!m_gpuOn)
+            text += tpl::tr(" Расчёт на видеокарте включают в ядре: «Настройки» → «Compute (GPU)».",
+                            " Computing on the graphics card is switched on in the kernel: Config → "
+                            "Compute (GPU).");
+    }
+    m_gpuStatus->setText(text);
+    m_gpuStatus->setStyleSheet(QStringLiteral("color:%1;").arg(color.name()));
 }
 
 void MainWindow::refreshSummary()
@@ -1937,6 +2240,9 @@ void MainWindow::refreshSummary()
              .arg(m_project.box.yMin).arg(m_project.box.yMax));
     line(tpl::tr("Шаг сетки: %1 мм    Время счёта: %2 нс", "Grid step: %1 mm    Run time: %2 ns")
              .arg(m_project.delta).arg(m_project.timeMax));
+    const QString accuracy = tpl::gridAccuracySummary(m_project);
+    if (!accuracy.isEmpty())
+        line(accuracy);
     line(QString());
 
     if (m_project.freqs.size() == 1) {
@@ -1994,6 +2300,22 @@ void MainWindow::refreshSummary()
     }
     line(QString());
 
+    if (!m_project.sensors.isEmpty()) {
+        const auto mm = [](double v) { return QString::number(v, 'g', 6); };
+        line(tpl::tr("ДАТЧИКИ (%1):", "SENSORS (%1):").arg(m_project.sensors.size()));
+        for (const Sensor &s : m_project.sensors) {
+            const QString what =
+                s.kind == Sensor::Kind::Point ? tpl::tr("точка (%1; %2) мм", "point (%1; %2) mm").arg(mm(s.a.x()), mm(s.a.y()))
+                : s.kind == Sensor::Kind::Line
+                    ? tpl::tr("отрезок (%1; %2) — (%3; %4) мм, поток энергии", "segment (%1; %2) - (%3; %4) mm, energy flow")
+                          .arg(mm(s.a.x()), mm(s.a.y()), mm(s.b.x()), mm(s.b.y()))
+                    : tpl::tr("дуга R = %1 мм вокруг (%2; %3) мм, %4…%5° через %6°", "arc R = %1 mm around (%2; %3) mm, %4…%5° by %6°")
+                          .arg(mm(s.r), mm(s.a.x()), mm(s.a.y()), mm(s.fiMin), mm(s.fiMax), mm(s.fiStep));
+            line(QStringLiteral("  %1 — %2").arg(s.name, what));
+        }
+        line(QString());
+    }
+
     line(tpl::tr("ПОРТЫ (%1):", "PORTS (%1):").arg(m_project.ports.size()));
     for (const Port &p : m_project.ports) {
         QString side;
@@ -2016,8 +2338,13 @@ void MainWindow::refreshSummary()
                 sig = tpl::tr("АКТИВНЫЙ, непрерывный, амплитуда %1", "ACTIVE, continuous, amplitude %1").arg(p.signal.amplitude);
                 break;
             case SignalShape::Gaussian:
-                sig = tpl::tr("АКТИВНЫЙ, гауссов импульс, длительность %1 нс, центр %2 нс", "ACTIVE, Gaussian pulse, duration %1 ns, center %2 ns")
-                          .arg(p.signal.duration).arg(p.signal.center);
+                sig = tpl::tr("АКТИВНЫЙ, гауссов импульс, на половине высоты %1 нс, центр %2 нс", "ACTIVE, Gaussian pulse, %1 ns at half height, center %2 ns")
+                          .arg(p.signal.duration * kHalfHeight, 0, 'g', 4).arg(p.signal.center);
+                break;
+            case SignalShape::Smooth:
+                sig = tpl::tr("АКТИВНЫЙ, плавный импульс, амплитуда %1, длительность %2 нс, задержка %3 нс",
+                              "ACTIVE, smooth pulse, amplitude %1, duration %2 ns, delay %3 ns")
+                          .arg(p.signal.amplitude).arg(p.signal.duration).arg(p.signal.center - p.signal.duration / 2, 0, 'g', 6);
                 break;
             case SignalShape::Expression:
                 sig = tpl::tr("АКТИВНЫЙ, своя огибающая Amp = %1", "ACTIVE, own envelope Amp = %1").arg(p.signal.ampExpr);
@@ -2035,6 +2362,9 @@ void MainWindow::refreshSummary()
 
     line(tpl::tr("НА ВЫХОДЕ:", "OUTPUT:"));
     line(tpl::tr("  %1.t — сигналы на портах (TMCROS)", "  %1.t — port signals (TMCROS)").arg(m_project.output.signalFile));
+    if (!m_project.sensors.isEmpty())
+        line(tpl::tr("  %1_<имя датчика>.sns — датчики поля (TMCROS, «Параметры окна»)", "  %1_<sensor name>.sns — field sensors (TMCROS, Viewport window)")
+                 .arg(m_project.output.signalFile));
     if (m_project.output.topology)
         line(tpl::tr("  %1.tt — топология (FieldView)", "  %1.tt — topology (FieldView)").arg(m_project.output.signalFile));
     if (m_project.output.fields != OutputSettings::Fields::Off)
@@ -2166,6 +2496,57 @@ void MainWindow::insertImport(const tpl::ImportShapes &res, std::optional<tpl::B
     m_view->zoomToFit();
 }
 
+void MainWindow::onKernelChosen()
+{
+    const Kernel chosen = Kernel(m_kernel->currentData().toInt());
+    if (chosen == m_drawnFor)
+        return;
+    Project before = m_project;
+    before.kernel = m_drawnFor;
+    if (before.shapes.isEmpty() && before.ports.isEmpty()) {
+        m_drawnFor = chosen;
+        return;
+    }
+    ModeDialog dlg(before, this);
+    const int outcome = dlg.exec();
+    m_project = before;
+    if (outcome != QDialog::Rejected)
+        snapshot();
+    if (outcome == ModeDialog::Convert)
+        m_project = dlg.result();
+    else if (outcome == ModeDialog::KernelOnly)
+        m_project.kernel = chosen;
+    pushToForm();
+    m_view->setProject(&m_project);
+    m_panel->setProject(&m_project);
+    m_plan->setProject(&m_project);
+    refreshAll();
+}
+
+void MainWindow::onFocus()
+{
+    if (m_focus) {
+        m_focus->showNormal();
+        m_focus->raise();
+        m_focus->activateWindow();
+        return;
+    }
+    m_focus = new FocusWindow(m_project, m_sourceDir, this);
+    connect(m_focus, &FocusWindow::applied, this, [this](const Project &p, bool step) {
+        if (step)
+            snapshot();
+        m_project = p;
+        if (m_sourceDir.isEmpty())
+            m_sourceDir = m_focus->folder();    // основной расчёт предложит ту же папку
+        pushToForm();
+        m_view->setProject(&m_project);
+        m_panel->setProject(&m_project);
+        m_plan->setProject(&m_project);
+        refreshAll();
+    });
+    m_focus->show();
+}
+
 void MainWindow::snapshot()
 {
     m_undo << m_project;
@@ -2199,6 +2580,32 @@ void MainWindow::redo()
     m_panel->setProject(&m_project);
     m_plan->setProject(&m_project);
     refreshAll();
+}
+
+void MainWindow::setDrawingFullScreen(bool on)
+{
+    if (!m_full) {
+        // Окно верхнего уровня известно только после того, как мастер вставлен в него.
+        m_full = new FullScreen(window(), {});
+        connect(this, &QObject::destroyed, m_full, &QObject::deleteLater);
+        m_full->setBar(false);
+        m_full->setEscape([this] {
+            if (!m_view->drawing())
+                return false;
+            m_view->cancelDrawing();
+            return true;
+        });
+        connect(m_full, &FullScreen::changed, this, [this](bool full) {
+            m_fullAct->setChecked(full);
+            m_fullAct->setText(full ? tpl::tr("Выйти", "Leave") : tpl::tr("Во весь экран", "Full screen"));
+            // Чертёж вписывается в новое место после того, как окно сменило размер.
+            QTimer::singleShot(100, m_view, [this] { m_view->zoomToFit(); });
+        });
+    }
+    if (on)
+        m_full->open(m_stack->widget(1));
+    else
+        m_full->setActive(false);
 }
 
 void MainWindow::updateHistoryButtons()
@@ -2292,18 +2699,16 @@ void MainWindow::onEditRequested(int id)
     }
 }
 
-void MainWindow::onGenerate()
+bool MainWindow::saveTaskFiles(QString *dirOut, WriteResult *result)
 {
-    // Недонабранное число в поле без слежения за клавишами ещё не в проекте.
-    for (auto *s : {m_time, m_sMin, m_sMax, m_pMin, m_pMax})
-        s->interpretText();
+    finishTyping();
 
     const Diagnostics d = validate(m_project);
     if (!d.ok()) {
         IssueDialog::report(this, tpl::tr("Нельзя создать файл", "Cannot create the file"),
                           tpl::tr("Ядро отвергло бы такое задание. Сначала исправьте:", "The kernel would reject such a task. Fix these first:"),
                           d.errors, {});
-        return;
+        return false;
     }
 
     // Открывали файл — предлагаем ту же папку: «сохранить туда же» не должно
@@ -2311,15 +2716,29 @@ void MainWindow::onGenerate()
     const QString dir = QFileDialog::getExistingDirectory(
         this, tpl::tr("Куда положить задание", "Where to put the task"), m_sourceDir);
     if (dir.isEmpty())
-        return;
+        return false;
 
+    if (!mayOverwrite(QDir(dir).filePath(m_project.name + QStringLiteral(".tpl"))) || !writeTo(dir, result))
+        return false;
+    *dirOut = dir;
+    return true;
+}
+
+void MainWindow::finishTyping()
+{
+    // Недонабранное число в поле без слежения за клавишами ещё не в проекте.
+    for (auto *s : {m_time, m_sMin, m_sMax, m_pMin, m_pMax})
+        s->interpretText();
+}
+
+bool MainWindow::mayOverwrite(const QString &target)
+{
     // Перезапись оригинала — решение пользователя, но принимать его вслепую он не должен.
     // Отключается в настройках: кто пересобирает одно и то же задание десятки раз,
     // отвечает на этот вопрос механически, а значит вопрос перестаёт работать.
-    const QString target = QDir(dir).filePath(m_project.name + QStringLiteral(".tpl"));
     if (QFileInfo::exists(target) && settings::values().confirmOverwrite) {
         const bool sameAsSource = !m_sourceName.isEmpty()
-                                  && QFileInfo(dir) == QFileInfo(m_sourceDir)
+                                  && QFileInfo(QFileInfo(target).absolutePath()) == QFileInfo(m_sourceDir)
                                   && m_project.name == m_sourceName;
         const QString what =
             sameAsSource
@@ -2334,20 +2753,275 @@ void MainWindow::onGenerate()
         if (QMessageBox::warning(this, tpl::tr("Перезаписать файл?", "Overwrite the file?"), what,
                                  QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel)
             != QMessageBox::Save) {
-            return;
+            return false;
         }
     }
+    return true;
+}
 
+bool MainWindow::writeTo(const QString &dir, WriteResult *result)
+{
     // Задание, пришедшее из библиотеки образцов, может нести сопутствующие файлы
     // (готовое распределение .eps): ядро ищет их в папке задания, поэтому они
     // ложатся рядом при КАЖДОЙ записи, а не только при первой.
     const WriteResult wr = writeTask(dir, m_project, m_companions);
     if (!wr.ok) {
         QMessageBox::critical(this, tpl::tr("Не удалось записать", "Could not write"), wr.error);
+        return false;
+    }
+    // Дальше «сохранить туда же» означает уже эту папку и это имя.
+    m_sourceDir = dir;
+    m_sourceName = m_project.name;
+    m_ownFile = true;
+    markSaved();
+    recenttasks::add(QDir(dir).filePath(wr.written.value(0)));
+    *result = wr;
+    return true;
+}
+
+void MainWindow::markSaved() { m_savedPrint = taskFingerprint(m_project, m_companions); }
+
+bool MainWindow::hasUnsavedChanges() const
+{
+    // Пока нет ни фигуры, ни входа, ни датчика, сохранять нечего: файл без шагов не откроется и сам.
+    if (!hasContent() && m_project.sensors.isEmpty())
+        return false;
+    return taskFingerprint(m_project, m_companions) != m_savedPrint;
+}
+
+bool MainWindow::saveAsIs()
+{
+    // Незаконченное задание ядро не примет, но сохранить его надо именно таким: дорисуют потом.
+    QString lost;
+    if (!taskReadsBack(m_project, m_companions, &lost)) {
+        QMessageBox box(QMessageBox::Warning, tpl::tr("Сохранится не всё", "Not everything will be saved"),
+                        tpl::tr("Если открыть такой файл снова, часть задания потеряется:\n\n%1\n\nСохранить всё равно?",
+                                "If you open this file again, part of the task will be lost:\n\n%1\n\nSave anyway?")
+                            .arg(lost),
+                        QMessageBox::NoButton, window());
+        QPushButton *go = box.addButton(tpl::tr("Сохранить", "Save"), QMessageBox::AcceptRole);
+        box.addButton(tpl::tr("Отмена", "Cancel"), QMessageBox::RejectRole);
+        box.exec();
+        if (box.clickedButton() != go)
+            return false;
+    }
+    QString dir = m_sourceDir;
+    if (m_sourceName.isEmpty()) {
+        dir = QFileDialog::getExistingDirectory(window(), tpl::tr("Куда положить задание «%1»", "Where to put the task “%1”").arg(taskTitle()), m_sourceDir);
+        if (dir.isEmpty())
+            return false;
+    }
+    const bool own = m_ownFile && m_project.name == m_sourceName;
+    WriteResult wr;
+    return (own || mayOverwrite(QDir(dir).filePath(taskTitle()))) && writeTo(dir, &wr);
+}
+
+bool MainWindow::askToSave(QWidget *parent)
+{
+    finishTyping();
+    if (!hasUnsavedChanges())
+        return true;
+    QString text = tpl::tr("Сохранить изменения в задании «%1»?", "Save changes to the task “%1”?").arg(taskTitle());
+    QString more = m_sourceName.isEmpty()
+        ? tpl::tr("Задание ещё ни разу не сохранено.", "The task has never been saved.")
+        : tpl::tr("Папка: %1", "Folder: %1").arg(QDir::toNativeSeparators(m_sourceDir));
+    if (!validate(m_project).ok())
+        more += tpl::tr("\nОно ещё не закончено — сохранится как есть, продолжить можно позже.",
+                        "\nIt is not finished yet — it will be saved as is, and you can continue later.");
+    QMessageBox box(QMessageBox::Question, QStringLiteral("TPL Designer"), text, QMessageBox::NoButton, parent);
+    box.setObjectName(QStringLiteral("saveChanges"));
+    box.setInformativeText(more);
+    QPushButton *save = box.addButton(tpl::tr("Сохранить", "Save"), QMessageBox::AcceptRole);
+    QPushButton *drop = box.addButton(tpl::tr("Не сохранять", "Don't save"), QMessageBox::DestructiveRole);
+    QPushButton *cancel = box.addButton(tpl::tr("Отмена", "Cancel"), QMessageBox::RejectRole);
+    save->setObjectName(QStringLiteral("saveYes"));
+    drop->setObjectName(QStringLiteral("saveNo"));
+    cancel->setObjectName(QStringLiteral("saveCancel"));
+    box.setDefaultButton(save);
+    box.setEscapeButton(cancel);
+    box.exec();
+    if (box.clickedButton() == drop)
+        return true;
+    return box.clickedButton() == save && saveAsIs();
+}
+
+MainWindow::WorkState MainWindow::workState() const
+{
+    return {m_project, m_sourceDir, m_sourceName, m_ownFile, m_companions, hasUnsavedChanges(), m_undo, m_redo,
+            m_tree->currentIndex().row()};
+}
+
+void MainWindow::setWorkState(const WorkState &s)
+{
+    setProject(s.project);
+    m_sourceDir = s.sourceDir;
+    m_sourceName = s.sourceName;
+    m_ownFile = s.ownFile;
+    m_companions = s.companions;
+    m_undo = s.undo;
+    m_redo = s.redo;
+    updateHistoryButtons();
+    // Пояснения в файле пишутся на языке программы, поэтому отпечаток берётся заново.
+    markSaved();
+    if (s.unsaved)
+        m_savedPrint.clear();
+    if (QTreeWidgetItem *it = m_tree->topLevelItem(qMax(0, s.page)))
+        m_tree->setCurrentItem(it);
+}
+
+void MainWindow::setRunNote(const QString &text)
+{
+    if (!m_runNote)
+        return;
+    m_runNote->setText(text);
+    m_runNote->setVisible(!text.isEmpty());
+}
+
+void MainWindow::onRunKernel()
+{
+    QString dir;
+    WriteResult wr;
+    if (!saveTaskFiles(&dir, &wr))
+        return;
+    const QString kernelName = m_project.kernel == Kernel::X ? QStringLiteral("X") : QStringLiteral("H");
+    const QVector<TaskChunk> chunks = emitChunks(m_project);
+
+    // Конвейер из нескольких заданий считает пакетный файл: он сам удаляет старые .s и
+    // запускает задания по очереди ядром, что лежит рядом с TPL Designer.
+    if (chunks.size() > 1) {
+        const QString script = m_project.name + QStringLiteral("_run.sh");
+        QString error;
+        if (!kernelrun::startBatch(m_project.kernel, dir, script, &error)) {
+            QMessageBox::warning(this, tpl::tr("Расчёт не запущен", "The calculation is not started"), error);
+            return;
+        }
+        setRunNote(tpl::tr("Заданий %1: их по очереди считает %2 в окне консоли (папка %3).",
+                           "%1 tasks: %2 runs them one after another in a console window (folder %3).")
+                       .arg(chunks.size()).arg(script, QDir::toNativeSeparators(dir)));
         return;
     }
+
+    // Ядро ДОПИСЫВАЕТ .s, а не перезаписывает: прежний файл подмешал бы старые точки.
+    QStringList oldS;
+    for (const QString &s : chunks.first().sMatrixFiles) {
+        // Сигнал больше чем на 99 тонов: матрица лежит частями имя_1.s, имя_2.s, …
+        QStringList files{s};
+        for (const tpl::Port &q : m_project.ports) {
+            const int n = tpl::portUsesSignalFile(m_project, q) ? int(tpl::waveTones(q.signal.wave).size()) : 0;
+            for (int k = int(files.size()); n > tpl::kMaxFreqs && (k - 1) * tpl::kMaxFreqs < n; ++k)
+                files << QStringLiteral("%1_%2").arg(s).arg(k);
+        }
+        for (const QString &f : files) {
+            const QString path = QDir(dir).filePath(f + QStringLiteral(".s"));
+            if (QFileInfo::exists(path))
+                oldS << path;
+        }
+    }
+    if (!oldS.isEmpty()) {
+        QStringList names;
+        for (const QString &path : oldS)
+            names << QFileInfo(path).fileName();
+        QMessageBox box(QMessageBox::Question, tpl::tr("Удалить старую матрицу?", "Delete the old matrix?"),
+                        tpl::tr("В папке уже есть %1 от прошлого расчёта. Ядро допишет к нему новые точки, "
+                                "и старые смешаются с новыми.\n\nУдалить его перед расчётом?",
+                                "The folder already holds %1 from a previous run. The kernel will append the "
+                                "new points, and the old ones will mix with them.\n\nDelete it before the run?")
+                            .arg(names.join(QStringLiteral(", "))),
+                        QMessageBox::NoButton, this);
+        QPushButton *del = box.addButton(tpl::tr("Удалить и считать", "Delete and calculate"), QMessageBox::AcceptRole);
+        box.addButton(tpl::tr("Отмена", "Cancel"), QMessageBox::RejectRole);
+        box.setDefaultButton(del);
+        box.exec();
+        if (box.clickedButton() != del) {
+            setRunNote(tpl::tr("Задание сохранено, расчёт не запущен.", "The task is saved; the calculation is not started."));
+            return;
+        }
+        for (const QString &path : oldS) {
+            if (!QFile::remove(path)) {
+                QMessageBox::warning(this, tpl::tr("Расчёт не запущен", "The calculation is not started"),
+                                     tpl::tr("Не удалось удалить %1 — файл занят другой программой?",
+                                             "Could not delete %1 — is the file open in another program?")
+                                         .arg(QDir::toNativeSeparators(path)));
+                return;
+            }
+        }
+    }
+
+    const QString tplPath = QDir(dir).filePath(m_project.name + QStringLiteral(".tpl"));
+    const auto startNew = [&](const QString &why) {
+        QString error;
+        if (!kernelrun::startKernel(m_project.kernel, tplPath, m_project.output.timingReport, &error)) {
+            QMessageBox::warning(this, tpl::tr("Расчёт не запущен", "The calculation is not started"),
+                                 error + tpl::tr("\n\nЗадание сохранено: %1", "\n\nThe task is saved: %1")
+                                             .arg(QDir::toNativeSeparators(tplPath)));
+            setRunNote(tpl::tr("Задание сохранено, расчёт не запущен.", "The task is saved; the calculation is not started."));
+            return;
+        }
+        setRunNote(why + tpl::tr("Запущено ядро %1: оно открыло %2 и считает в своём окне.",
+                                 "Kernel %1 is started: it opened %2 and is calculating in its window.")
+                             .arg(kernelName, QDir::toNativeSeparators(tplPath)));
+    };
+
+    if (!kernelrun::hasCaller()) {
+        startNew(QString());
+        return;
+    }
+    const QString callerName = kernelrun::callerKernel() == Kernel::X ? QStringLiteral("X") : QStringLiteral("H");
+    if (kernelrun::callerKernel() != m_project.kernel) {
+        startNew(tpl::tr("Задание для ядра %1, а TPL Designer открыт из ядра %2. ",
+                         "The task is for kernel %1, but TPL Designer was opened from kernel %2. ")
+                     .arg(kernelName, callerName));
+        return;
+    }
+    QString detail;
+    switch (kernelrun::sendToCaller(tplPath, &detail)) {
+    case kernellink::SendResult::Ok:
+        setRunNote(tpl::tr("Задание %1 передано ядру %2, из которого открыт TPL Designer: расчёт идёт в его окне.",
+                           "The task %1 is passed to kernel %2 TPL Designer was opened from: it is calculating in its window.")
+                       .arg(QDir::toNativeSeparators(tplPath), kernelName));
+        return;
+    case kernellink::SendResult::NoKernel:
+        // Ядро закрыли: дальше TPL Designer работает как запущенный сам.
+        kernelrun::setCaller(QString(), m_project.kernel);
+        startNew(tpl::tr("Ядро, из которого открыт TPL Designer, уже закрыто. ",
+                         "The kernel TPL Designer was opened from is already closed. "));
+        return;
+    case kernellink::SendResult::Busy: {
+        QMessageBox box(QMessageBox::Question, tpl::tr("Ядро занято", "The kernel is busy"),
+                        tpl::tr("Ядро %1, из которого открыт TPL Designer, сейчас считает другое задание.\n\n"
+                                "Запустить для этого задания новое ядро %1?",
+                                "Kernel %1 TPL Designer was opened from is calculating another task now.\n\n"
+                                "Start a new kernel %1 for this task?")
+                            .arg(kernelName),
+                        QMessageBox::NoButton, this);
+        QPushButton *fresh = box.addButton(tpl::tr("Запустить новое ядро", "Start a new kernel"), QMessageBox::AcceptRole);
+        box.addButton(tpl::tr("Отмена", "Cancel"), QMessageBox::RejectRole);
+        box.setDefaultButton(fresh);
+        box.exec();
+        if (box.clickedButton() == fresh)
+            startNew(QString());
+        else
+            setRunNote(tpl::tr("Задание сохранено, расчёт не запущен.", "The task is saved; the calculation is not started."));
+        return;
+    }
+    case kernellink::SendResult::Failed:
+        QMessageBox::warning(this, tpl::tr("Расчёт не запущен", "The calculation is not started"),
+                             tpl::tr("Ядро %1 не приняло задание: %2\n\nЗадание сохранено: %3",
+                                     "Kernel %1 did not accept the task: %2\n\nThe task is saved: %3")
+                                 .arg(kernelName, detail.isEmpty() ? tpl::tr("нет ответа", "no reply") : detail,
+                                      QDir::toNativeSeparators(tplPath)));
+        setRunNote(tpl::tr("Задание сохранено, расчёт не запущен.", "The task is saved; the calculation is not started."));
+        return;
+    }
+}
+
+void MainWindow::onGenerate()
+{
+    QString dir;
+    WriteResult wr;
+    if (!saveTaskFiles(&dir, &wr))
+        return;
     const QStringList &written = wr.written;
-    const bool lossy = wr.lossy;
 
     QString msg = tpl::tr("Записано в %1:\n\n  %2\n", "Written to %1:\n\n  %2\n")
                       .arg(dir, written.join(QStringLiteral("\n  ")));
@@ -2381,16 +3055,6 @@ void MainWindow::onGenerate()
                    .arg(kernelRunCommand(m_project.kernel, m_project.name,
                                          runFlags(m_project)));
     }
-    if (lossy) {
-        msg += tpl::tr("\n\nЧасть символов описания заменена на '?': "
-                       "в кодировке задания их нет.",
-                       "\n\nSome characters of the description were replaced with '?': the task "
-                       "encoding does not have them.");
-    }
-    // Дальше «сохранить туда же» означает уже эту папку и это имя.
-    m_sourceDir = dir;
-    m_sourceName = m_project.name;
-
     // Работа закончена — и выход из неё предлагаем сразу. Раньше окно просто
     // сообщало об успехе и оставляло пользователя на странице проверки, откуда
     // до стартового экрана надо было идти самому.

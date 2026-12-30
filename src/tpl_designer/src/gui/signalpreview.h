@@ -10,6 +10,7 @@
 
 #include "expr.h"
 #include "project.h"
+#include "signalspectrum.h"
 
 #include <QVector>
 #include <QWidget>
@@ -17,6 +18,7 @@
 QT_BEGIN_NAMESPACE
 class QPainter;
 class QRectF;
+class QToolButton;
 QT_END_NAMESPACE
 
 /// Картинка формы сигнала — та же функция для галереи, предпросмотра и подсказок.
@@ -45,7 +47,7 @@ QPixmap waveformIcon(const tpl::Waveshape &w, const QSize &size, bool selected =
 /// График сигнала на порту: что придёт на вход и какой у этого спектр.
 ///
 /// Рисует ровно то, что посчитает ядро: для сигнала формулой —
-/// `a = Amp(t)*sin(2*pi*f*t + Faza)`, обрезанное тем же резким окном; для сигнала из
+/// `a = Amp(t)*sin(2*pi*f*t - Faza)`, обрезанное тем же резким окном; для сигнала из
 /// файла — значения из файла с линейной интерполяцией между ними. Не «иллюстрация
 /// формы», а предупреждение: видно, например, как прямоугольный импульс обрубает
 /// несущую на краях и как посылка кончается задолго до конца счёта.
@@ -53,7 +55,7 @@ QPixmap waveformIcon(const tpl::Waveshape &w, const QSize &size, bool selected =
 /// Спектр считается по тем же выборкам. Он нужен не для красоты: у гребёнки тонов по
 /// нему сразу видно, попадает ли полоса в одномодовый диапазон порта, а у пилы — что
 /// гармоники уезжают далеко за него.
-/// @brief Виджет предпросмотра сигнала порта: a(t) за всё время счёта и амплитудный спектр.
+/// @brief Виджет предпросмотра сигнала порта: a(t) от нуля до конца импульса (или за всё время счёта) и амплитудный спектр.
 ///
 /// Создаётся страницей порта и диалогом порта; модель (`Port`, `Project`) хранит копией.
 /// Выборки и спектр пересчитываются при каждой смене сигнала (`setPort`), отрисовка
@@ -78,14 +80,28 @@ public:
     void setPort(const tpl::Port &port, const tpl::Project &project);
 
 
+    /// @brief Показанный участок времени, нс: от нуля до конца импульса с запасом или до конца счёта.
+    double shownTime() const { return m_shown; }
+    /// Выборки a(t) за всё время счёта.
+    const QVector<double> &samples() const { return m_samples; }
+
+    /// @brief Волна внутри волновода на расстоянии одной апертуры от порта; пусто — показывать нечего.
+    const tpl::GuideWave &guide() const { return m_guide; }
+
     /// @brief Возвращает минимальный разумный размер виджета (260 x 150 пикселей).
     /// @return Минимальный размер.
     QSize minimumSizeHint() const override { return {260, 150}; }
 
+signals:
+    /// Щелчок по графику.
+    void clicked();
+
 protected:
+    void mouseReleaseEvent(QMouseEvent *) override { emit clicked(); }
     /// @brief Рисует рамку и либо надпись (пассивный порт, нет сигнала), либо временную
     ///        развёртку и под ней спектр (развёртке — 62 % высоты).
     void paintEvent(QPaintEvent *) override;
+    void resizeEvent(QResizeEvent *) override;
 
 private:
     /// @brief Пересчитывает выборки a(t) на [0; TIME] и амплитудный спектр по ним.
@@ -96,11 +112,13 @@ private:
     /// Верхняя частота спектра — 2*FREQ или 1.3 верхней частоты полосы сигнала из файла,
     /// но не выше частоты Найквиста выборок.
     void resample();
+    /// Амплитудный спектр отсчётов по столбикам картинки: в каждом — максимум.
+    QVector<double> binned(const QVector<double> &a, double dt) const;
     /// @brief Возвращает значение сигнала порта в момент `tNs` так, как его посчитает ядро.
     /// @param[in] t  время, нс.
     /// @return a(t) (безразмерная); 0 вне окна порта.
     double sampleAt(double t) const;
-    /// @brief Рисует временную развёртку a(t): подписи, ось нуля, границы окна порта и кривую.
+    /// @brief Рисует временную развёртку a(t): деления осей, огибающую и центр импульса, границы окна порта и кривую.
     /// @param[in] p    рисовальщик.
     /// @param[in] box  область рисования, логические пиксели.
     void paintTime(QPainter *p, const QRectF &box) const;
@@ -109,6 +127,15 @@ private:
     /// @param[in] box  область рисования, логические пиксели.
     void paintSpectrum(QPainter *p, const QRectF &box) const;
 
+    /// Огибающая сигнала, заданного формулой, в момент `t`, нс.
+    double envelopeAt(double t) const;
+    /// Выбирает участок времени `m_shown`.
+    void chooseSpan();
+
+    /// Весь счёт вместо участка с импульсом.
+    QToolButton *m_whole;
+    /// Правый край временной оси, нс.
+    double m_shown = 1.0;
     /// Копия показываемого порта.
     tpl::Port m_port;
     /// Копия задания (время счёта, частоты).
@@ -126,5 +153,8 @@ private:
     double m_peak = 1.0;
     /// Максимум спектра — масштаб панели спектра.
     double m_specMax = 1.0;
+    tpl::GuideWave m_guide;         ///< волна внутри волновода
+    QVector<double> m_specGuide;    ///< её спектр по столбикам
+    double m_scale = 1.0;           ///< масштаб временной развёртки: больший из двух пиков
     double m_fMax = 1.0; ///< до какой частоты нарисован спектр, ГГц
 };

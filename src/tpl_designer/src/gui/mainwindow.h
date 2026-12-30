@@ -8,14 +8,18 @@
 /// @see https://www.tamic.ru/docs/code/tpl-designer.html#gui-wizard
 #pragma once
 
+#include "fullscreen.h"
 #include "geometryview.h"
 #include "meshimport.h"
 #include "project.h"
 
+#include <QPointer>
 #include <QByteArray>
 #include <QMap>
 #include <QVector>
 #include <QWidget>
+
+class FocusWindow;
 
 QT_BEGIN_NAMESPACE
 class QAction;
@@ -34,6 +38,7 @@ class QTimer;
 class QToolButton;
 class QTreeWidget;
 class QTreeWidgetItem;
+namespace tpl { struct WriteResult; struct RamEstimate; }
 QT_END_NAMESPACE
 
 class MemoryDonut;
@@ -116,6 +121,36 @@ public:
     /// Нужно, чтобы «Создать» не стёр работу молча.
     /// @return true — в проекте есть фигуры или порты либо задание было открыто из файла.
     bool hasContent() const;
+    /// @brief Есть ли в задании правки, которых нет в сохранённом файле.
+    ///
+    /// Сравниваются файлы, какими они были бы записаны: поправил и вернул обратно — правок нет. Открытый и
+    /// не тронутый файл или шаблон — тоже без правок.
+    /// @return true — при закрытии есть что терять.
+    bool hasUnsavedChanges() const;
+    /// @brief Спрашивает «Сохранить изменения?», если есть что терять, и сохраняет по ответу.
+    /// @param[in] parent  окно, над которым показать вопрос
+    /// @return true — можно продолжать (сохранено, или решено не сохранять); false — «Отмена» или запись не удалась.
+    bool askToSave(QWidget *parent);
+    /// @brief Имя задания для заголовков и вопросов.
+    /// @return `<имя>.tpl`.
+    QString taskTitle() const { return m_project.name + QStringLiteral(".tpl"); }
+
+    /// @brief Всё, что надо перенести в новый мастер при смене языка или оформления.
+    struct WorkState {
+        tpl::Project project;                 ///< задание
+        QString sourceDir, sourceName;        ///< откуда открыто или куда сохранено
+        bool ownFile = false;                 ///< файл записан этой программой
+        QMap<QString, QByteArray> companions; ///< сопутствующие файлы
+        bool unsaved = false;                 ///< есть несохранённые правки
+        QVector<tpl::Project> undo, redo;     ///< история правок
+        int page = 0;                         ///< открытый раздел
+    };
+    /// @brief Снимает состояние работы.
+    /// @return Состояние для `setWorkState`.
+    WorkState workState() const;
+    /// @brief Восстанавливает состояние работы в новом мастере.
+    /// @param[in] s  состояние от `workState`
+    void setWorkState(const WorkState &s);
 
 signals:
     /// Пользователь просит вернуться на стартовый экран.
@@ -143,9 +178,22 @@ private slots:
     ///
     /// При ошибках проверки показывает их и не пишет. Итог перечисляет записанные файлы,
     /// напоминает удалить `.s` перед прогоном, держать `_step.h` рядом, даёт строку запуска
-    /// (`kernelRunCommand` с `tpl::runFlags`) или имя пакетного файла конвейера, предупреждает
-    /// о символах вне CP1251; предлагает вернуться на стартовый экран.
+    /// (`kernelRunCommand` с `tpl::runFlags`) или имя пакетного файла конвейера; предлагает вернуться на стартовый экран.
     void onGenerate();
+    /// @brief «Рассчитать в ядре»: сохраняет задание, как «Создать файл задания», и запускает расчёт.
+    ///
+    /// TPL Designer запущен из ядра того же вида — задание уходит этому ядру
+    /// (`kernelrun::sendToCaller`); запущен сам или задание для другого ядра — запускается
+    /// новое ядро рядом с программой (`kernelrun::startKernel`); конвейер из нескольких
+    /// заданий — пакетный файл в окне консоли. Старые `.s` перед расчётом удаляются с
+    /// согласия пользователя: ядро их дописывает.
+    /// @see https://www.tamic.ru/docs/code/tpl-designer.html#gui-run
+    void onRunKernel();
+    /// Окно «Сложение импульсов».
+    void onFocus();
+    /// @brief Ядро выбрано в списке: показывает, что изменится в задании, и переводит его.
+    /// @see https://www.tamic.ru/docs/code/tpl-designer.html#mode-switch
+    void onKernelChosen();
     /// Импорт геометрии срезом 3D-модели. Путь пуст — спросить файл.
     void onImport3D(const QString &path = QString());
     /// @brief Сохраняет задание в «Мои образцы» (`samples::saveUserSample`) с названием и описанием.
@@ -204,6 +252,13 @@ private:
     void refreshSummary();
     /// Бублик памяти: ОЗУ этого компьютера, занятое и то, что съест расчёт.
     void updateMemoryChart();
+    /// @brief Обновляет строку о памяти видеокарты под диаграммой памяти.
+    ///
+    /// Перечень карт OpenCL запрашивается один раз в фоне (`tmccompute::enumerateDevices`);
+    /// карта — та, что выбрана в окне ядра «Compute» (`Compute.ini`), иначе первая с двойной
+    /// точностью. Вывод — по правилу ядра (`tpl::gpuFits`) и порогу маленькой сетки.
+    /// @param[in] ram  оценка памяти задания (`tpl::ramEstimate`).
+    void updateGpuStatus(const tpl::RamEstimate &ram);
     /// Кнопка «Соединить» доступна, только когда выбрано хотя бы две фигуры,
     /// и все они — линии, дуги или контуры.
     void updateMergeButton();
@@ -234,23 +289,58 @@ private:
     void redo();
     /// @brief Включает кнопки «Отменить» и «Вернуть» по наличию снимков.
     void updateHistoryButtons();
+    /// @brief Показывает страницу «Геометрия» во весь экран или возвращает окно.
+    void setDrawingFullScreen(bool on);
 
     /// Проект в работе — единственное состояние задания.
     tpl::Project m_project;
     /// true — идёт `pushToForm`; сигналы полей не записываются в проект.
     bool m_loading = false;
 
+    /// Окно «Сложение импульсов»; пусто — закрыто.
+    QPointer<FocusWindow> m_focus;
     /// Откуда открыли файл. Сохранение предлагает эту же папку — иначе «сохранить
     /// туда же» превращается в поиск папки вручную при каждой правке.
     QString m_sourceDir;
     /// Имя файла, из которого читали, без расширения. Нужно, чтобы честно сказать
     /// «перезапишете оригинал», когда имя задания не меняли.
     QString m_sourceName;
+    /// @brief Общая часть «Создать файл задания» и «Рассчитать в ядре»: проверка, папка,
+    ///        вопрос о перезаписи, запись файлов.
+    /// @param[out] dirOut  папка, куда записано задание.
+    /// @param[out] result  итог записи (имена файлов, замена символов).
+    /// @return false — задание не записано (ошибка проверки, отказ, ошибка записи; сообщение уже показано).
+    bool saveTaskFiles(QString *dirOut, tpl::WriteResult *result);
+    /// @brief Спрашивает о перезаписи существующего файла (если это включено в настройках).
+    /// @param[in] target  путь к .tpl
+    /// @return true — можно писать.
+    bool mayOverwrite(const QString &target);
+    /// @brief Пишет файлы задания и запоминает, куда: недавние файлы, «сохранено».
+    /// @param[in]  dir     папка
+    /// @param[out] result  итог записи
+    /// @return true — записано.
+    bool writeTo(const QString &dir, tpl::WriteResult *result);
+    /// @brief Сохраняет задание как есть, в том числе незаконченное: чтобы продолжить позже.
+    /// @return true — записано.
+    bool saveAsIs();
+    /// @brief Считает нынешнее задание сохранённым.
+    void markSaved();
+    /// @brief Дочитывает поля, где число ещё не закончили набирать.
+    void finishTyping();
+    /// @brief Отпечаток задания, каким оно сейчас сохранено (или открыто).
+    QByteArray m_savedPrint;
+    /// @brief Файл `m_sourceName` записан этой программой: повторная запись не теряет чужого текста.
+    bool m_ownFile = false;
+    /// @brief Показывает под кнопками строку о запуске расчёта.
+    /// @param[in] text  текст; пусто — строка скрыта.
+    void setRunNote(const QString &text);
 
     /// Сопутствующие файлы задания (имя -> байты): пишутся рядом с .tpl.
     QMap<QString, QByteArray> m_companions;
 
     /// Снимки проекта для отмены, последний — самый свежий.
+    /// Ядро, для которого начерчено задание: по нему видно, что в списке выбрали другое.
+    tpl::Kernel m_drawnFor = tpl::Kernel::H;
     QVector<tpl::Project> m_undo;
     /// Снимки проекта для возврата отменённого.
     QVector<tpl::Project> m_redo;
@@ -317,6 +407,10 @@ private:
     PropertyPanel *m_panel = nullptr;
     /// Список объектов задания (фигуры, затем порты); данные строки — номер объекта.
     QListWidget *m_legend = nullptr;
+    /// Строка выбора шага (`Project::signalSteps`).
+    QWidget *m_stepsBar = nullptr;
+    /// Шаг, сигналы которого на экране.
+    QComboBox *m_steps = nullptr;
     /// Список объектов и холст показывают одно выделение и толкают друг друга.
     /// Флаг разрывает круг: без него Ctrl-клик уходил бы в бесконечную переустановку.
     bool m_syncingSelection = false;
@@ -328,6 +422,12 @@ private:
     QVector<QToolButton *> m_tools;
     /// Действие «Отменить».
     QAction *m_undoAct = nullptr;
+    /// «Во весь экран» на странице «Геометрия».
+    QAction *m_fullAct = nullptr;
+    /// Полный экран; создаётся при первом включении.
+    QPointer<FullScreen> m_full;
+    /// Показанные раньше замечания: в полном экране всплывают только новые.
+    QStringList m_seenIssues;
     /// Действие «Вернуть».
     QAction *m_redoAct = nullptr;
 
@@ -377,10 +477,28 @@ private:
     MemoryDonut *m_memDonut = nullptr;
     /// Вывод по памяти: поместится, впритык или не поместится.
     QLabel *m_memStatus = nullptr;
+    /// Вывод по памяти видеокарты: поместится ли задание в карту, которую выберет ядро.
+    QLabel *m_gpuStatus = nullptr;
+    /// Перечень видеокарт запрошен (один раз, в фоне: драйвер отвечает до долей секунды).
+    bool m_gpuQueried = false;
+    /// Перечень получен.
+    bool m_gpuReady = false;
+    /// Есть карта с двойной точностью — ядро может считать на видеокарте.
+    bool m_gpuUsable = false;
+    /// Имя карты, которую выберет ядро (`Compute.ini`, иначе первая с двойной точностью).
+    QString m_gpuName;
+    /// Память этой карты и её наибольший буфер, байт.
+    double m_gpuMem = 0.0, m_gpuMaxAlloc = 0.0;
+    /// В ядре включён расчёт на видеокарте (`Compute.ini`, UseGpu и пройденная проверка).
+    bool m_gpuOn = false;
     /// Таймер опроса памяти раз в 3 с, пока видна страница «Проверка».
     QTimer *m_memTimer = nullptr;
     /// Текст файла задания (предпросмотр).
     QPlainTextEdit *m_preview = nullptr;
     /// Кнопка «Создать файл задания».
     QPushButton *m_generate = nullptr;
+    /// Кнопка «Рассчитать в ядре».
+    QPushButton *m_runKernel = nullptr;
+    /// Строка под кнопками: кому передано задание и где идёт расчёт.
+    QLabel *m_runNote = nullptr;
 };

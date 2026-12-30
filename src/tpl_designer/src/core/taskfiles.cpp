@@ -10,8 +10,12 @@
 #include "emitter.h"
 #include "sigfile.h"
 
+#include "tplreader.h"
+
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QTemporaryDir>
 
 namespace tpl {
 
@@ -79,6 +83,7 @@ QString runBat(const Project &p, const QVector<TaskChunk> &chunks)
                                               : QStringLiteral("tmc_rth.exe");
     QStringList L;
     L << QStringLiteral("@echo off");
+    L << QStringLiteral("chcp 65001 >nul");   // файл в UTF-8
     L << tpl::tr("rem Прогон заданий конвейера по очереди.",
                  "rem Runs the pipeline tasks one after another.");
     L << tpl::tr("rem Сгенерировано TPL Designer. Частот всего %1, заданий %2.",
@@ -160,23 +165,10 @@ WriteResult writeTask(const QString &dir, const Project &p,
 {
     WriteResult r;
 
-    // I-28: файлы падающей волны считаются ДО записи: если в .sig что-то не легло в CP1251, такой файл
-    // писать нельзя (контракт signalCompanions) — и задание, которое на него ссылается, тоже; ничего не
-    // пишется. Было: .sig писались с '?' вместо символов, ok == true.
-    bool sigLossy = false;
-    const QMap<QString, QByteArray> sigs = signalCompanions(p, &sigLossy);
-    if (sigLossy) {
-        r.lossy = true;
-        r.error = tpl::tr("в файле сигнала .sig есть символы вне CP1251 — файлы не записаны",
-                          "the signal file .sig has characters outside CP1251 - nothing is written");
-        return r;
-    }
     QDir().mkpath(dir);
     const auto put = [&](const QString &fileName, const QString &text) {
-        bool l = false;
-        if (!writeCp1251File(QDir(dir).filePath(fileName), text, &r.error, &l))
+        if (!writeTaskText(QDir(dir).filePath(fileName), text, &r.error))
             return false;
-        r.lossy |= l;
         r.written << fileName;
         return true;
     };
@@ -198,8 +190,7 @@ WriteResult writeTask(const QString &dir, const Project &p,
 
     // Файлы падающей волны: генерируются из задания, поэтому пишутся здесь, а не
     // приходят снаружи. Иначе рано или поздно один из путей записи их забыл бы.
-    // (сами байты .sig посчитаны в начале — I-28)
-    QMap<QString, QByteArray> all = sigs;
+    QMap<QString, QByteArray> all = signalCompanions(p);
     for (auto it = companions.constBegin(); it != companions.constEnd(); ++it)
         all.insert(it.key(), it.value());
 
@@ -213,6 +204,53 @@ WriteResult writeTask(const QString &dir, const Project &p,
     }
     r.ok = true;
     return r;
+}
+
+QByteArray taskFingerprint(const Project &p, const QMap<QString, QByteArray> &companions)
+{
+    QCryptographicHash h(QCryptographicHash::Sha1);
+    const auto add = [&h](const QString &name, const QByteArray &data) {
+        h.addData(name.toUtf8());
+        h.addData(QByteArray::number(data.size()));
+        h.addData(data);
+    };
+    add(p.name, QByteArray::number(int(p.kernel)));
+    for (const TaskChunk &c : emitChunks(p)) {
+        add(c.name, c.tpl.toUtf8());
+        add(c.stepHName, c.stepH.toUtf8());
+    }
+    QMap<QString, QByteArray> all = signalCompanions(p);
+    all.insert(companions);
+    for (auto it = all.constBegin(); it != all.constEnd(); ++it)
+        add(it.key(), it.value());
+    return h.result();
+}
+
+bool taskReadsBack(const Project &p, const QMap<QString, QByteArray> &companions, QString *why)
+{
+    QTemporaryDir tmp;
+    const WriteResult w = tmp.isValid() ? writeTask(tmp.path(), p, companions) : WriteResult{};
+    if (!w.ok) {
+        *why = w.error;
+        return false;
+    }
+    const ReadResult r = readTplFile(tmp.filePath(w.written.first()));
+    if (!r.ok()) {
+        *why = r.errors.join(QLatin1Char('\n'));
+        return false;
+    }
+    QStringList lost;
+    const auto check = [&lost](const char *ru, const char *en, qsizetype was, qsizetype now) {
+        if (was != now)
+            lost << QStringLiteral("%1: %2 → %3").arg(tpl::tr(ru, en)).arg(was).arg(now);
+    };
+    check("фигур", "shapes", p.shapes.size(), r.project.shapes.size());
+    check("портов", "ports", p.ports.size(), r.project.ports.size());
+    check("частот", "frequencies", p.freqs.size(), r.project.freqs.size());
+    check("вариантов геометрии", "geometry variants", p.variants.size(), r.project.variants.size());
+    check("датчиков", "sensors", p.sensors.size(), r.project.sensors.size());
+    *why = lost.join(QLatin1Char('\n'));
+    return lost.isEmpty();
 }
 
 } // namespace tpl
